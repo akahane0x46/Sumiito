@@ -106,7 +106,9 @@ class App:
             config = settings(db)
             threads = many(db, "SELECT * FROM threads ORDER BY updated DESC,rowid DESC")
             for t in threads:
-                t.update(web=bool(t["web"]), tools=json.loads(t["tools"]))
+                t.update(
+                    web=bool(t["web"]), tools=json.loads(t["tools"]), folders=json.loads(t["folders"])
+                )
             if self.tid and not any(t["id"] == self.tid for t in threads):
                 self.tid = self.sid = None
             tid = self.tid
@@ -136,7 +138,9 @@ class App:
                 events=many(db, "SELECT * FROM events WHERE thread=? ORDER BY id", tid),
                 agents=list(self.definitions(db).values()),
                 settings=config,
-                tools=tools.specs(thread and thread["project"], config["servers"]),
+                tools=tools.specs(
+                    thread and thread["project"], config["servers"], thread and thread["folders"]
+                ),
                 approval=approval,
                 busy=bool(active),
                 status=status,
@@ -149,6 +153,8 @@ class App:
         if one(db, "SELECT id FROM runs WHERE thread=? AND ended IS NULL", self.tid):
             raise ValueError("実行中は設定を切り替えられません。")
         config = settings(db)
+        if args.get("project") and not thread["project"] and thread["agent"] == "research":
+            args.setdefault("agent", "coding")
         if "agent" in args:
             definition = self.definitions(db).get(args["agent"])
             if not definition:
@@ -157,7 +163,22 @@ class App:
                 agent=args["agent"], tools=definition["tools"], web="web_search" in definition["tools"]
             )
         if "project" in args:
-            thread["project"] = folder(args["project"])
+            value = folder(args["project"])
+            if value != thread["project"]:
+                thread.update(project=value, folders=[], report_dir=None)
+        if "folders" in args:
+            items = args["folders"]
+            if not isinstance(items, list) or len(items) > 15:
+                raise ValueError("追加フォルダは 15 件まで指定できます。")
+            paths = [folder(item) for item in items]
+            roots = [thread["project"], *paths]
+            if items and (not all(roots) or len({Path(p) for p in roots}) != len(roots)):
+                raise ValueError("プロジェクトと追加フォルダには重複しない場所を指定してください。")
+            thread["folders"] = paths
+        if "report_dir" in args:
+            thread["report_dir"] = folder(args["report_dir"])
+            if thread["report_dir"] and not thread["project"]:
+                raise ValueError("先にプロジェクトを選択してください。")
         if "web" in args:
             thread["web"] = args["web"] is True
             if thread["web"] and "tools" not in args:
@@ -179,8 +200,9 @@ class App:
             thread["title"] = tools.redact(args["title"].strip())[:100] or thread["title"]
         db.execute(
             """UPDATE threads SET title=:title,project=:project,agent=:agent,model=:model,web=:web,
-                      tools=:tools,endpoint=:endpoint,updated=:updated WHERE id=:id""",
-            thread | {"tools": dump(thread["tools"]), "updated": now()},
+                      tools=:tools,folders=:folders,report_dir=:report_dir,endpoint=:endpoint,updated=:updated WHERE id=:id""",
+            thread
+            | {"tools": dump(thread["tools"]), "folders": dump(thread["folders"]), "updated": now()},
         )
 
     def change_settings(self, db, args):

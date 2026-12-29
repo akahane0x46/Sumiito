@@ -24,7 +24,7 @@ def builtins() -> dict[str, dict]:
 
 _ID = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}")
 _TOOL = re.compile(r"[a-zA-Z0-9_-]{1,64}")
-_TEMPLATE = re.compile(r"{{(input|result|exit_code)}}")
+_TEMPLATE = re.compile(r"{{(input|result|exit_code|iteration)}}")
 _BLOCK_TO_TOOL = {
     "search": "web_search",
     "file": "read_file",
@@ -39,6 +39,7 @@ _CONFIGS = {
     "tool": ("name", "args"),
     "search": ("query",),
     "file": ("path",),
+    "repeat": ("limit",),
     "condition": ("test", "value?"),
     "confirm": ("text",),
     "edit": ("path", "content"),
@@ -90,7 +91,10 @@ def _validate_block(node: dict, tools: set[str]) -> None:
         raise ValueError(f"{label} は未対応のブロックです。")
     _fields(cfg, _CONFIGS[kind], label)
     for key, value in cfg.items():
-        if key == "argv":
+        if key == "limit":
+            if type(value) is not int or not 1 <= value <= 10:
+                raise ValueError(f"{label} の繰り返しは 1〜10 回の整数で指定してください。")
+        elif key == "argv":
             if not isinstance(value, list) or not value or not all(isinstance(a, str) for a in value):
                 raise ValueError(f"{label} の argv は空でない文字列配列にしてください。")
             _text(value[0], f"{label} の実行ファイル名")
@@ -100,7 +104,7 @@ def _validate_block(node: dict, tools: set[str]) -> None:
         else:
             _text(value, f"{label} の {key}", empty=key == "content" or kind in {"llm", "output"})
     if kind == "condition":
-        if cfg["test"] not in {"success", "contains", "equals"}:
+        if cfg["test"] not in {"success", "contains", "equals", "starts_with"}:
             raise ValueError(f"{label} の条件が不明です。")
         if cfg["test"] != "success":
             _text(cfg.get("value"), f"{label} の比較値")
@@ -160,14 +164,42 @@ def validate(definition: dict, known_tools: Iterable[str] | None = None) -> None
             raise ValueError(f"{src} の出力先が重複しています。")
         parents[dst].add(src)
         branches[src].add(branch)
+    # A cycle is safe only when it must traverse a counted repeat edge.
+    # Remove just those edges, then prove that all other paths terminate.
+    forward = {key: set() for key in by_id}
+    successors = {key: set() for key in by_id}
+    for edge in edges:
+        src, dst = edge["source"], edge["target"]
+        successors[src].add(dst)
+        if by_id[src]["type"] != "repeat" or edge.get("branch") != "yes":
+            forward[dst].add(src)
     try:
-        TopologicalSorter(parents).prepare()
+        TopologicalSorter(forward).prepare()
     except CycleError as error:
-        raise ValueError("ブロックが循環しています。") from error
-    # In an acyclic graph, a unique source and no other orphan imply full reachability.
+        raise ValueError("繰り返しブロックを通らない循環があります。") from error
+
+    def reachable(start):
+        pending, seen = [start], set()
+        while pending:
+            current = pending.pop()
+            if current not in seen:
+                seen.add(current)
+                pending.extend(successors[current])
+        return seen
+
+    start = next(k for k, node in by_id.items() if node["type"] == "input")
+    if reachable(start) != set(by_id) or not any(n["type"] == "output" for n in nodes):
+        raise ValueError("未接続のブロックがあるか、出力がありません。")
+    for edge in edges:
+        src, dst = edge["source"], edge["target"]
+        if by_id[src]["type"] == "repeat" and edge.get("branch") == "yes":
+            if src == dst or src not in reachable(dst):
+                raise ValueError(f"{src} の「戻る」は繰り返す手順の先頭に接続してください。")
     for key, node in by_id.items():
         kind = node["type"]
-        required = {"yes", "no"} if kind == "condition" else set() if kind == "output" else {""}
+        required = (
+            {"yes", "no"} if kind in {"condition", "repeat"} else set() if kind == "output" else {""}
+        )
         if branches[key] != required or bool(parents[key]) != (kind != "input"):
             raise ValueError(f"{key} の接続が不足しているか、入出力が不正です。")
         if kind == "condition" and node["config"]["test"] == "success":
@@ -214,7 +246,9 @@ def run(
     key = next(k for k, node in nodes.items() if node["type"] == "input")
     result, exit_code, calls = prompt, "", 0
     deadline = monotonic() + 600
-    while True:
+    repeats: dict[str, int] = {}
+    iteration = 1
+    for _ in range(200):
         check()
         if monotonic() > deadline:
             raise TimeoutError("エージェントの実行時間が 10 分を超えました。")
@@ -223,16 +257,28 @@ def run(
         event("block", "running", label)
         try:
             cfg = _fill(
-                nodes[key]["config"], {"input": prompt, "result": result, "exit_code": exit_code}
+                nodes[key]["config"],
+                {"input": prompt, "result": result, "exit_code": exit_code, "iteration": str(iteration)},
             )
             if kind == "instruction":
                 result += "\n" + cfg["text"]
             elif kind == "llm":
                 result = "[模擬応答]" if dry else llm(cfg.get("text") or result)
+            elif kind == "repeat":
+                count = repeats.get(key, 0)
+                if count < cfg["limit"]:
+                    repeats[key] = count + 1
+                    iteration = count + 2
+                    branch = "yes"
+                else:
+                    branch = "no"
+                label += f" {repeats[key]}/{cfg['limit']}"
             elif kind == "condition":
                 test = cfg["test"]
                 if test == "success":
                     passed = exit_code == "0"
+                elif test == "starts_with":
+                    passed = result.lstrip().startswith(cfg["value"])
                 elif test == "contains":
                     passed = cfg["value"] in result
                 else:
@@ -262,3 +308,4 @@ def run(
         if kind == "output":
             return result
         key = edges[key, branch]
+    raise ValueError("手順全体の上限（200 ブロック）に達しました。")

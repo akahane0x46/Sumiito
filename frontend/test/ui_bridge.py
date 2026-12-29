@@ -42,10 +42,16 @@ with TemporaryDirectory() as temp:
         },
     )
     desktop = Desktop(app, None)
+    startup = False
     try:
         for line in sys.stdin:
             mode, action, args = json.loads(line)
-            if action in {"chat", "editor", "collapse", "drag", "quit", "layout"}:
+            if action == "startup":
+                startup = args.get("enabled", startup)
+                response = {"ok": True, "data": startup}
+            elif action == "folder":
+                response = {"ok": True, "data": temp}
+            elif action in {"chat", "editor", "collapse", "drag", "quit", "layout"}:
                 response = {"ok": True, "data": None}
             else:
                 response = Bridge(desktop, mode).call(action, args)

@@ -180,7 +180,7 @@ dialog::backdrop { background:#142b253d }
 .flow-block.input,.flow-block.output { background:#f8fffa; border-color:#a5c6b5 }
 .flow-block.selected { border-color:var(--teal); box-shadow:0 0 0 3px #17796b22 }
 .flow-block small { display:block; font-size:11px }
-.flow-block.condition { padding-right:38px }
+.flow-block.condition,.flow-block.repeat { padding-right:38px }
 .flow-block .react-flow__handle { width:12px; height:12px; background:var(--teal); border:2px solid #fff }
 .flow-block .react-flow__handle span { position:absolute; right:13px; top:-5px; width:34px; text-align:right; font-size:10px; color:var(--dim); pointer-events:none }
 .board .react-flow__edge.selected path.react-flow__edge-path { stroke:var(--copper)!important; stroke-width:3!important }
@@ -243,7 +243,7 @@ dialog::backdrop { background:#142b253d }
 .sliders input[type=range] { padding:0; margin:0; accent-color:var(--teal); height:17px; cursor:pointer }
 .sliders label { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:1px }
 .sliders small { font-size:11px }
-.settings-body .sliders { gap:6px }
+.settings-body .sliders { gap:4px }
 .sliders output { color:var(--teal); font-variant-numeric:tabular-nums }
 @media (max-width:880px) {
   .editor-head,.editor-bar { gap:6px; padding-inline:12px }
@@ -271,3 +271,8 @@ dialog::backdrop { background:#142b253d }
   .session-head small { font-size:10px }
 }
 @media (prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important } }
+.workspace { display:flex; gap:4px; align-items:end }
+.workspace label,.workspace span { flex:1; min-width:0; overflow-wrap:anywhere }
+.workspace input { width:100% }
+.workspace span { font-size:12px; align-self:center }
+.workspace .icon-btn { flex-shrink:0 }

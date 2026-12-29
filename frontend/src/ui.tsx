@@ -3,9 +3,9 @@ import { X, type LucideIcon } from 'lucide-react'
 
 export function Mark({ size = 34 }: { size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 52 52" fill="none" aria-hidden="true" className="mark">
-    <path d="M9 39C16 39 20 31 24 23C28 15 30 8 37 8C42 8 45 12 45 17C45 26 35 29 25 26C16 23 7 26 7 35C7 40 10 44 15 44C22 44 24 37 28 29C32 21 36 13 43 13" stroke="currentColor" strokeWidth="4.3" strokeLinecap="round"/>
-    <path d="M10 10C14 10 17 13 19 17M33 35C35 39 38 42 42 42" stroke="currentColor" strokeWidth="4.3" strokeLinecap="round"/>
-    <circle cx="9" cy="10" r="4.3" fill="var(--copper)"/>
+    <path d="M8 23V8H23M29 44H44V29" stroke="currentColor" strokeWidth="4" />
+    <path d="M8 44L44 8" stroke="currentColor" strokeWidth="4.5" />
+    <path d="M39 8H44V13" stroke="var(--copper)" strokeWidth="5" strokeLinecap="square" />
   </svg>
 }
 

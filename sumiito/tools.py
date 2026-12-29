@@ -87,7 +87,14 @@ def _schema(description: str, required: list[str], **fields: str) -> dict:
     }
 
 
+WORKSPACE_TOOLS = {"list_files", "search_files", "read_file", "edit_file", "command"}
 _BUILTINS = {
+    "save_report": _schema(
+        "利用者が選んだ保存先に調査レポートを保存。path は .md または .txt のファイル名のみ。content は本文。",
+        ["path", "content"],
+        path="string",
+        content="string",
+    ),
     "list_files": _schema("プロジェクトの相対パスを再帰的に列挙。path は省略可。", [], path="string"),
     "search_files": _schema(
         "プロジェクト内の文字列を検索。path は対象フォルダ（省略可）。",
@@ -120,9 +127,16 @@ _BUILTINS = {
 }
 
 
-def specs(project: str | None, servers: dict) -> dict[str, dict]:
+def specs(project: str | None, servers: dict, folders=None) -> dict[str, dict]:
     """Complete catalog. The caller intersects this with the thread's grants."""
     catalog = {name: {"name": name, **copy.deepcopy(s)} for name, s in _BUILTINS.items()}
+    if project and folders:
+        for name in WORKSPACE_TOOLS:
+            catalog[name]["inputSchema"]["json"]["properties"]["workspace"] = {
+                "type": "integer",
+                "enum": list(range(1, len(folders) + 2)),
+                "description": "作業フォルダ番号。省略時は 1（主プロジェクト）。追加分は 2 から順番。",
+            }
     for server_id, server in servers.items():
         validate_server(server_id, server)
         if not server.get("enabled"):
@@ -141,7 +155,7 @@ def _root(project: str | None) -> Path:
     if not project:
         raise ValueError("プロジェクトを選択してください。")
     root = Path(project).resolve(strict=True)
-    if not root.is_dir():
+    if root != Path(project).absolute() or not root.is_dir():
         raise ValueError("作業フォルダがありません。")
     return root
 
@@ -257,9 +271,11 @@ def _walk(root: Path, folder: Path, query: str | None, check: Check) -> str:
     return "\n".join(found) or "該当なし（除外対象、読み取り不能なファイルを除く）"
 
 
-def _edit(root: Path, path: Path, content: str, approve: Approve, check: Check) -> dict:
+def _edit(
+    root: Path, path: Path, content: str, approve: Approve, check: Check, *, new_only=False
+) -> dict:
     rel = path.relative_to(root).as_posix()
-    original, info = _read(path) if path.exists() else (b"", None)
+    original, info = _read(path) if not new_only and path.exists() else (b"", None)
     before = _decode(original)
     if len(content.encode()) > _MAX_BYTES or "\0" in content:
         raise ValueError("編集対象は 512 KiB 以下のテキストです。")
@@ -400,6 +416,8 @@ def execute(
     args: dict,
     *,
     project: str | None,
+    folders=None,
+    report_dir=None,
     servers: dict,
     approve: Approve,
     check: Check,
@@ -420,22 +438,43 @@ def execute(
         raise TypeError("ツール引数はオブジェクトで指定してください。")
     if name not in _BUILTINS:
         return mcp_client.call(name, args, servers, approve, check, event)
+    workspace = args.get("workspace", 1)
+    if name in WORKSPACE_TOOLS:
+        roots = [project, *(folders or [])]
+        if type(workspace) is not int or not 1 <= workspace <= len(roots) or not project:
+            raise ValueError("プロジェクトを選択してください。作業フォルダ番号が無効です。")
+        project = roots[workspace - 1]
     fields = _BUILTINS[name]["inputSchema"]["json"]
     types = {"string": str, "integer": int, "array": list}
     if not set(fields["required"]) <= args.keys() or any(
         k not in fields["properties"] or type(v) is not types[fields["properties"][k]["type"]]
         for k, v in args.items()
+        if not (k == "workspace" and name in WORKSPACE_TOOLS)
     ):
         raise ValueError(f"{name} の引数または型が正しくありません。")
     if name == "web_search":
         return webtools.search(args["query"], approve, check)
     if name == "fetch_page":
         return webtools.fetch(args["url"], approve, check)
+    if name == "save_report":
+        raw = args["path"]
+        if not report_dir or not project:
+            raise ValueError("調査レポートの保存先が未指定です。")
+        if "/" in raw or "\\" in raw or Path(raw).suffix.lower() not in {".md", ".txt"}:
+            raise ValueError("保存先直下の .md または .txt ファイル名を指定してください。")
+        root = _root(report_dir)
+        path = _path(root, raw, create=True)
+        existing = path.exists()
+        if existing:
+            require(approve, check, "read", f"既存レポートの差分を確認します。\n{root}\n{display(raw)}")
+        result = _edit(root, path, args["content"], approve, check, new_only=not existing)
+        event("file", "success", f"save_report  {display(str(path))}")
+        return result
     root = _root(project)
     if name == "command":
         return _command(args["argv"], root, approve, check, event)
     result = _local(name, args, root, approve, check)
-    detail = f"{name}  {display(args.get('path', '.'))}"
+    detail = f"{name}  [{workspace}] {display(args.get('path', '.'))}"
     if name == "read_file":
         detail += f"  開始行 {args.get('start', 1)}、最大 {args.get('lines', 200)} 行"
     event("file", "success", detail)

@@ -2,16 +2,104 @@
   "schema": 1,
   "id": "research",
   "name": "日常調査",
-  "version": "1.0.0",
-  "role": "調査と資料比較を手伝ってください。保存済みの結果で足りる要約に検索は不要です。最新情報が必要なら有効な検索・ページ取得を使い、一次情報を優先してください。結論の近くに参照したタイトル、URL、取得日時を示し、確認できたこと、情報の食い違い、未確認事項を区別してください。検索できなかったときは明記してください。前提が不足していれば質問してください。",
-  "tools": ["web_search", "fetch_page"],
+  "version": "1.1.0",
+  "role": "調査と資料比較を手伝ってください。保存済みの結果で足りる要約に検索は不要です。最新情報が必要なら有効な検索・ページ取得を使い、一次情報を優先してください。結論の近くに参照したタイトル、URL、取得日時を示し、確認できたこと、情報の食い違い、未確認事項を区別してください。検索できなかったときは明記してください。前提が不足していれば質問してください。複数の資料を照合し、不足する根拠を追加で調べてください。ツールの結果に応じて次の調査を選び、根拠が揃えば回答してください。さらに別の観点から調査できる場合のみ、回答の先頭に [[再調査]] と書き、判明事項と次に確認する点を引き継げます。許可がない場合や利用者の判断が必要な場合は再調査しないでください。",
+  "tools": [
+    "web_search",
+    "fetch_page"
+  ],
   "nodes": [
-    {"id": "start", "type": "input", "x": 60, "y": 110, "config": {}},
-    {"id": "ask", "type": "llm", "x": 330, "y": 110, "config": {}},
-    {"id": "answer", "type": "output", "x": 600, "y": 110, "config": {}}
+    {
+      "id": "start",
+      "type": "input",
+      "x": 0,
+      "y": 110,
+      "config": {}
+    },
+    {
+      "id": "ask",
+      "type": "llm",
+      "x": 240,
+      "y": 110,
+      "config": {}
+    },
+    {
+      "id": "answer",
+      "type": "output",
+      "x": 770,
+      "y": 110,
+      "config": {}
+    },
+    {
+      "id": "more",
+      "type": "condition",
+      "x": 492,
+      "y": 110,
+      "config": {
+        "test": "starts_with",
+        "value": "[[再調査]]"
+      }
+    },
+    {
+      "id": "retry",
+      "type": "repeat",
+      "x": 492,
+      "y": -55,
+      "config": {
+        "limit": 2
+      }
+    },
+    {
+      "id": "continue",
+      "type": "instruction",
+      "x": 240,
+      "y": -55,
+      "config": {
+        "text": "元の依頼は「{{input}}」。上記の経過を踏まえて調査を続けてください（{{iteration}} 回目）。"
+      }
+    },
+    {
+      "id": "limit",
+      "type": "output",
+      "x": 770,
+      "y": -55,
+      "config": {
+        "text": "追加調査の上限に達しました。以下は調査途中の内容です。\n{{result}}"
+      }
+    }
   ],
   "edges": [
-    {"source": "start", "target": "ask"},
-    {"source": "ask", "target": "answer"}
+    {
+      "source": "start",
+      "target": "ask"
+    },
+    {
+      "source": "ask",
+      "target": "more"
+    },
+    {
+      "source": "more",
+      "target": "retry",
+      "branch": "yes"
+    },
+    {
+      "source": "more",
+      "target": "answer",
+      "branch": "no"
+    },
+    {
+      "source": "retry",
+      "target": "continue",
+      "branch": "yes"
+    },
+    {
+      "source": "retry",
+      "target": "limit",
+      "branch": "no"
+    },
+    {
+      "source": "continue",
+      "target": "ask"
+    }
   ]
 }

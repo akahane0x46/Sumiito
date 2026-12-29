@@ -177,3 +177,38 @@ def test_expansion_limit():
     graph["nodes"][2]["config"] = {"text": "{{result}}" * 200}
     with pytest.raises(ValueError, match="大きすぎます"):
         evaluate(graph, llm=lambda _: "x" * 10_000)
+
+
+@pytest.mark.parametrize("name", ["coding", "research"])
+def test_default_reinvestigation_preserves_prompt_and_stops(name):
+    graph = agents.builtins()[name]
+    llm = Mock(side_effect=["[[再調査]] 参照先の調査", "[[再調査]] 呼び出し元の確認", "回答"])
+    assert evaluate(graph, llm=llm) == "回答"
+    assert "参照先の調査" in llm.call_args_list[1].args[0]
+    assert "tests/a b.py" in llm.call_args_list[2].args[0]
+    assert "3 回目" in llm.call_args_list[2].args[0]
+    llm = Mock(return_value="[[再調査]] 未確定")
+    assert "上限" in evaluate(graph, llm=llm)
+    assert llm.call_count == 3
+
+
+def test_repeat_mcp_and_branch():
+    graph = agents.builtins()["coding"]
+    graph["tools"].append("docs__query")
+    graph["nodes"][1] = block("ask", "tool", name="docs__query", args={"page": "{{iteration}}"})
+    invoke = Mock(side_effect=[{"text": "[[再調査]] more"}, {"text": "found"}])
+    assert evaluate(graph, invoke=invoke) == "found"
+    assert [call.args[1]["page"] for call in invoke.call_args_list] == ["1", "2"]
+    denied = Mock(side_effect=PermissionError("拒否"))
+    with pytest.raises(PermissionError):
+        evaluate(graph, invoke=denied)
+    assert denied.call_count == 1
+    assert "模擬実行" in evaluate(graph, dry=True)
+
+
+@pytest.mark.parametrize("limit", [0, 11, 1.2, True, "2"])
+def test_loop_bound_validation(limit):
+    graph = agents.builtins()["coding"]
+    next(n for n in graph["nodes"] if n["type"] == "repeat")["config"]["limit"] = limit
+    with pytest.raises(ValueError):
+        agents.validate(graph)

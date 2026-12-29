@@ -29,6 +29,7 @@ def _invoke(
 
 def test_catalog_and_local_approvals(tmp_path):
     assert tools.specs(None, {}).keys() == {
+        "save_report",
         "list_files",
         "read_file",
         "search_files",

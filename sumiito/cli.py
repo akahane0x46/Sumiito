@@ -13,7 +13,8 @@ from . import __version__
 
 HELP = """
 /threads   /new [フォルダ]   /open ID   /delete ID   /history   /logs [last|起動ID]
-/project フォルダ|-   /agents   /agent ID   /run ID [入力]   /stop   /revoke
+/project フォルダ|-   /folders   /add フォルダ   /remove 番号   /report 保存先|-
+/agents   /agent ID   /run ID [入力]   /stop   /revoke
 /aws リージョン [プロファイル]   /auth   /models [refresh]   /allow ID ...   /model ID|auto
 /cross on|off   /web on|off|test   /tools   /tool 名前 on|off   /logdir フォルダ|-
 /mcp   /mcp set ID ["プログラム","引数"]   /mcp on|off|discover|delete ID
@@ -69,6 +70,10 @@ def banner(state):
         print("スレッド未選択。/new または /open ID を使ってください。")
         return
     print(f"\n{t['title']}  {t['id']}\n実行先 {state['host']}　作業場所 {t['project'] or '未指定'}")
+    for number, path in enumerate(t["folders"], 2):
+        print(f"追加フォルダ {number}　{path}")
+    if t["report_dir"]:
+        print("調査レポートの保存先", t["report_dir"])
     print(f"エージェント {t['agent']}　モデル {t['model']}　過去の操作許可なし")
     if state["busy"]:
         print("ほかの画面で実行中です。閲覧または /stop が可能です。")
@@ -241,6 +246,23 @@ class Terminal:
             )
             dispatch("probe")
             self.wait()
+        elif action in {"/folders", "/add", "/remove", "/report"}:
+            if not t or not t["project"]:
+                raise ValueError("/project フォルダ で主プロジェクトを指定してください。")
+            folders = t["folders"]
+            if action == "/add":
+                dispatch("update", {"folders": [*folders, arg]})
+            elif action == "/remove":
+                if not arg.isdecimal() or not 2 <= int(arg) <= len(folders) + 1:
+                    raise ValueError("/folders の追加フォルダ番号を指定してください。")
+                folders.pop(int(arg) - 2)
+                dispatch("update", {"folders": folders})
+            elif action == "/report" and arg:
+                dispatch("update", {"report_dir": None if arg == "-" else arg})
+            current = app.state()["thread"]
+            for number, path in enumerate([current["project"], *current["folders"]], 1):
+                print(number, path)
+            print("調査レポートの保存先", current["report_dir"] or "未指定")
         elif action in {"/model", "/agent", "/project", "/web"}:
             value = toggle(arg) if action == "/web" else None if arg == "-" else arg
             dispatch("update", {action[1:]: value})
@@ -331,7 +353,12 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="mode")
     for name in ("gui", "cli"):
-        group = sub.add_parser(name).add_mutually_exclusive_group()
+        mode = sub.add_parser(name)
+        mode.add_argument(
+            "--add-folder", action="append", metavar="PATH", help="追加の作業フォルダ（複数指定可）"
+        )
+        mode.add_argument("--report-dir", metavar="PATH", help="調査レポートの保存先")
+        group = mode.add_mutually_exclusive_group()
         group.add_argument("--project", metavar="PATH")
         group.add_argument("--resume", metavar="ID")
     auth = sub.add_parser("auth", help="AWS 認証元と自動更新対応を確認（推論なし）")
@@ -383,7 +410,12 @@ def main(argv=None):
         elif args.mode == "gui" and not project:
             threads = app.state()["threads"]
             tid = threads[0]["id"] if threads else None
+        extras, report = getattr(args, "add_folder", None), getattr(args, "report_dir", None)
+        if (extras or report) and not project:
+            raise ValueError("--add-folder と --report-dir は --project と一緒に指定してください。")
         app.start(tid, project)
+        if extras or report:
+            app.dispatch("update", {"folders": extras or [], "report_dir": report})
         if args.mode == "gui":
             from .desktop import launch
 

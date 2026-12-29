@@ -111,18 +111,41 @@ function Choice({ label, value, options, onChange, disabled }: {
 
 function EditThread({ act, thread, close, project }: Pick<DesktopProps,'act'> & { thread: Thread; close: () => void; project: boolean }) {
   const [value, setValue] = useState(project ? thread.project || '' : thread.title)
+  const [folders, setFolders] = useState(thread.folders)
+  const [report, setReport] = useState(thread.report_dir || '')
+  const setRoot = (path: string) => {
+    if (path !== value) { setFolders([]); setReport(''); setValue(path) }
+  }
+  const choose = async (apply: (path: string) => void) => {
+    const path = await act<string>('folder')
+    if (path) apply(path)
+  }
   return <Dialog title={project ? '作業フォルダ' : 'スレッド名の変更'} close={close}>
     <div className="dialog-body stack">
-      <label>{project ? 'このスレッドの作業場所' : 'スレッド名'}<input autoFocus value={value} onChange={e => setValue(e.target.value)} /></label>
-      {project && <>
-        <div className="row"><button onClick={async () => { const dir = await act<string>('folder'); if (dir) setValue(dir) }}><FolderOpen size={16}/>選択</button>
-          <button onClick={() => setValue('')}>指定を解除</button></div>
-        <p>指定しただけではファイルの読み取りや編集は許可されません。コマンドは OS ユーザーの権限で動き、フォルダ外にもアクセスできます。</p>
+      {!project ? <label>スレッド名<input autoFocus value={value} onChange={e => setValue(e.target.value)} /></label> : <>
+        <div className="workspace">
+          <label>1　プロジェクト<input value={value} placeholder="クローン済みのフォルダ" onChange={e=>setRoot(e.target.value)}/></label>
+          <IconButton label="プロジェクトを選択" icon={FolderOpen} onClick={()=>choose(setRoot)}/>
+          {value && <IconButton label="指定を解除" icon={Trash2} onClick={()=>setRoot('')}/>}
+        </div>
+        {folders.map((path,i)=><div className="workspace" key={path}>
+          <span>{i+2}　{path}</span>
+          <IconButton icon={Trash2} label={`フォルダ ${i+2} を外す`} onClick={()=>setFolders(folders.filter((_,n)=>i!==n))}/>
+        </div>)}
+        <button disabled={!value || folders.length>=15} onClick={()=>choose(path=>{if(path!==value && !folders.includes(path)) setFolders([...folders,path])})}><Plus size={14}/>作業フォルダを追加</button>
+        <div className="workspace">
+          <label>調査レポートの保存先<input disabled={!value} value={report} placeholder="任意 ・ 既存のフォルダ" onChange={e=>setReport(e.target.value)}/></label>
+          <IconButton label="保存先を選択" disabled={!value} icon={FolderOpen} onClick={()=>choose(setReport)}/>
+          {report && <IconButton label="保存先を解除" icon={Trash2} onClick={()=>setReport('')}/>}
+        </div>
+        {value && !thread.project && thread.agent==='research' && <small>保存すると「コーディング」に切り替わります。</small>}
+        <small>例「ログインできない原因を調べ、保存先に調査.md をまとめて」。参照、送信、書き込みはその都度確認します。</small>
+        {!!thread.project && thread.project!==value && <small>プロジェクトを変更すると追加フォルダと保存先の指定がリセットされます。</small>}
       </>}
     </div>
     <footer className="actions"><button onClick={close}>キャンセル</button>
       <button className="primary" disabled={!project && !value.trim()} onClick={async () => {
-        if (await act('update', project ? { project: value.trim() || null } : { title: value.trim() }) !== undefined) close()
+        if (await act('update', project ? { project: value.trim() || null, folders, report_dir: report.trim() || null } : { title: value.trim() }) !== undefined) close()
       }}>保存</button></footer>
   </Dialog>
 }
@@ -214,8 +237,8 @@ export function Chat({ state, act }: DesktopProps) {
         {setup ? <button className="setup" onClick={()=>setPanel('models')}>モデル設定</button> :
           <Choice label="モデル" value={thread.model} options={[{id:'auto',name:'自動'},...models]} disabled={locked} onChange={model=>change({model})}/>}
         <span className="spacer"/>
-        <button className="location" title={state.host+' ・ '+(thread.project || 'フォルダを指定')} disabled={locked} onClick={()=>setPanel('project')}>
-          <Folder/><span>{thread.project?.split(/[\\/]/).pop() || state.host}</span></button>
+        <button className="location" aria-label="作業フォルダ" title={state.host+' ・ '+(thread.project || 'フォルダを指定')} disabled={locked} onClick={()=>setPanel('project')}>
+          <Folder/><span>{thread.project?.split(/[\\/]/).pop() || 'フォルダ'}{thread.folders.length ? ' +' + thread.folders.length : ''}</span></button>
         <IconButton icon={SlidersHorizontal} label="ツール" onClick={()=>setPanel('tools')}/>
       </footer>
     </> : <div className="empty"><button onClick={()=>setPanel('threads')}>スレッドを選択してください</button></div>}

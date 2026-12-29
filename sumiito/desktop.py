@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import agents
+from . import agents, startup
 from .app import export_definition, load_definition
 from .store import configure
 from .tools import redact
@@ -23,7 +23,12 @@ def enable_glass(window):
     from System.Drawing import Color
 
     class BlurBehind(ctypes.Structure):
-        _fields_ = [("flags", wt.DWORD), ("enable", wt.BOOL), ("region", wt.HANDLE), ("transition", wt.BOOL)]
+        _fields_ = [
+            ("flags", wt.DWORD),
+            ("enable", wt.BOOL),
+            ("region", wt.HANDLE),
+            ("transition", wt.BOOL),
+        ]
 
     def apply():
         form = window.native
@@ -61,7 +66,8 @@ class Bridge:
 class Desktop:
     def __init__(self, app, webview):
         self.app, self.webview = app, webview
-        self.index = Path(__file__).with_name("static") / "index.html"
+        entry = "index.html" if sys.platform == "win32" else "webkit.html"
+        self.index = Path(__file__).with_name("static") / entry
         if not self.index.is_file():
             raise RuntimeError(
                 "GUI が未ビルドです。npm --prefix frontend ci と npm --prefix frontend run build を実行してください。"
@@ -219,6 +225,12 @@ class Desktop:
     def handle(self, mode, action, args):
         if self.closing:
             return
+        if action == "startup":
+            if mode != "chat":
+                raise ValueError("自動起動は小窓の設定から変更してください。")
+            if "enabled" in args:
+                return startup.set_enabled(args["enabled"])
+            return startup.enabled()
         if action in {"chat", "editor"}:
             if action == "chat" and self.resume and not self.app.tid:
                 if any(t["id"] == self.resume for t in self.app.state()["threads"]):

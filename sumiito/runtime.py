@@ -30,8 +30,8 @@ WEB = {"web_search", "fetch_page"}
 PAST = re.compile(r"前回|直前|先ほど|さっき|続き|前の|保存済|昨日|previous|last (?:error|run)", re.I)
 FRESH = re.compile(r"再実行|もう一度|再調査|再検索|再テスト|最新|今の|再確認|again|latest|rerun", re.I)
 TOOL_REQUEST = re.compile(
-    r"検索|最新|調べ|参照|ファイル|読み込|読んで|実行|修正して|編集|書き換|開いて|テストして|"
-    r"\b(?:fetch|search|edit|run|read|fix|list files|test|look up)\b",
+    r"検索|最新|調べ|調査|不具合|バグ|機能追加|実装|保存|原因|対応して|実現|参照|ファイル|読み込|読んで|実行|修正して|編集|書き換|開いて|テストして|"
+    r"\b(?:fetch|search|edit|run|read|fix|list files|test|look up|implement|debug|investigate|report|save)\b",
     re.I,
 )
 SAFETY = """
@@ -216,6 +216,8 @@ class Run:
                 name,
                 args,
                 project=self.thread["project"],
+                folders=self.thread["folders"],
+                report_dir=self.thread["report_dir"],
                 servers=self.config["servers"],
                 approve=self.approve,
                 check=self.check,
@@ -319,6 +321,15 @@ class Run:
         self.used_llm = True
         context = as_messages(self.recent + [("user", text + prior)])
         instructions = self.definition["role"] + SAFETY
+        if self.thread["project"] and self.enabled.keys() & LOCAL:
+            count = 1 + len(self.thread["folders"])
+            instructions += f"作業フォルダは {count} 件です。主プロジェクトは 1 です。"
+            if count > 1:
+                instructions += (
+                    "追加は選択順に 2 以降。workspace で番号を指定し、根拠にも番号を添えてください。"
+                )
+            if "save_report" in self.enabled:
+                instructions += "調査レポートの保存先は設定済みです。利用者が保存を求めた場合に save_report を使ってください。"
         if "web_search" not in self.enabled:
             instructions += "Web検索は未実施です。最新情報として扱わないでください。"
         capabilities = self.enabled if self.model["tools"] else {}
@@ -335,12 +346,14 @@ class Run:
 
     def chat(self):
         thread, config = self.thread, self.config
-        all_specs = tools.specs(thread["project"], config["servers"])
+        all_specs = tools.specs(thread["project"], config["servers"], thread["folders"])
         agents.validate(self.definition, all_specs)
         self.enabled = {name: spec for name, spec in all_specs.items() if name in thread["tools"]}
         if not thread["project"]:
             for key in LOCAL:
                 self.enabled.pop(key, None)
+        if not thread["report_dir"]:
+            self.enabled.pop("save_report", None)
         if not thread["web"]:
             for key in WEB:
                 self.enabled.pop(key, None)

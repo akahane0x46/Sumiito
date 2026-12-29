@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type Thread = {
-  id: string; title: string; project: string | null; agent: string; model: string
+  id: string; title: string; project: string | null; folders: string[]; report_dir: string | null; agent: string; model: string
   web: boolean; tools: string[]; updated: string
 }
 export type Message = {
@@ -25,7 +25,7 @@ export type Settings = {
   servers: Record<string, Server>; log_dir: string; topmost: boolean
   widget_size: number; chat_width: number; chat_height: number; transparency: number
 }
-export type BlockType = 'input' | 'instruction' | 'llm' | 'tool' | 'search' | 'file' | 'condition' | 'confirm' | 'edit' | 'command' | 'output'
+export type BlockType = 'input' | 'instruction' | 'llm' | 'tool' | 'search' | 'file' | 'repeat' | 'condition' | 'confirm' | 'edit' | 'command' | 'output'
 export type Block = { id: string; type: BlockType; x: number; y: number; config: Record<string, unknown> }
 export type Definition = {
   schema: 1; id: string; name: string; version: string; role: string; tools: string[]
@@ -115,7 +115,7 @@ export function pretty(detail: unknown) {
 
 export const toolLabels: Record<string, string> = {
   list_files: 'ファイル一覧', read_file: 'ファイルの読み取り', search_files: 'ファイル内検索',
-  edit_file: 'ファイルの編集', command: 'コマンド実行', web_search: 'Web 検索', fetch_page: 'ページの取得',
+  save_report: '調査レポートの保存', edit_file: 'ファイルの編集', command: 'コマンド実行', web_search: 'Web 検索', fetch_page: 'ページの取得',
 }
 
 export function toggle<T>(list: T[], item: T) {

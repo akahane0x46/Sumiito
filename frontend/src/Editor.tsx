@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import {
-  Background, Controls, Handle, MarkerType, Position, ReactFlow, addEdge, useEdgesState, useNodesState,
-  type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance,
+  Background, BaseEdge, Controls, getBezierPath, Handle, MarkerType, Position, ReactFlow, addEdge, useEdgesState, useNodesState,
+  type Connection, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import {
   ArrowRightToLine, ArrowUpFromLine, Bot, Check, CircleCheck, ClipboardCheck, Copy, Download, FilePenLine,
-  FileText, GitBranch, Globe2, ListPlus, Play, Plug, Plus, Save, SquareTerminal, Trash2, Upload,
+  FileText, GitBranch, Globe2, ListPlus, Play, Plug, Plus, Repeat2, Save, SquareTerminal, Trash2, Upload,
 } from 'lucide-react'
 import { pretty, toggle, toolLabels, type Block, type BlockType, type Definition, type DesktopProps } from './bridge'
 import { Brand, Confirm, Dialog, IconButton } from './ui'
@@ -18,6 +18,7 @@ const blocks = {
   tool: { label: 'MCP ツール', icon: Plug, defaults: { name: '', args: {} } },
   search: { label: 'Web 検索', icon: Globe2, defaults: { query: '{{input}}' } },
   file: { label: 'ファイル参照', icon: FileText, defaults: { path: '' } },
+  repeat: { label: '繰り返し', icon: Repeat2, defaults: { limit: 2 } },
   condition: { label: '条件分岐', icon: GitBranch, defaults: { test: 'success' } },
   confirm: { label: '利用者確認', icon: ClipboardCheck, defaults: { text: '' } },
   edit: { label: '編集案', icon: FilePenLine, defaults: { path: '', content: '{{result}}' } },
@@ -33,20 +34,32 @@ type FlowNode = Node<{ kind: BlockType; config: Block['config'] }, 'block'>
 function NodeCard({ data, selected, id }: NodeProps<FlowNode>) {
   const { label, icon: Icon } = blocks[data.kind]
   const config = data.config
-  const hint = config.name || config.path || config.text || config.query || config.test || id
+  const repeat = data.kind === 'repeat'
+  const hint = repeat ? '最大 ' + config.limit + ' 回戻る' : config.name || config.path || config.text || config.query || config.value || (config.test === 'success' ? '終了コードが 0' : id)
   const condition = data.kind === 'condition'
   return <div className={'flow-block ' + data.kind + (selected ? ' selected' : '')}>
     {data.kind !== 'input' && <Handle type="target" position={Position.Left} />}
     <span className="block-icon"><Icon size={20}/></span><div><strong>{label}</strong><small>{String(hint)}</small></div>
-    {condition ? <>
-      <Handle type="source" id="yes" position={Position.Right} style={{top:'26%'}}><span>はい</span></Handle>
-      <Handle type="source" id="no" position={Position.Right} style={{top:'74%'}}><span>いいえ</span></Handle>
+    {condition || repeat ? <>
+      <Handle type="source" id="yes" position={Position.Right} style={{top:'26%'}}><span>{repeat ? '戻る' : 'はい'}</span></Handle>
+      <Handle type="source" id="no" position={Position.Right} style={{top:'74%'}}><span>{repeat ? '終了' : 'いいえ'}</span></Handle>
     </> : data.kind !== 'output' && <Handle type="source" position={Position.Right} />}
   </div>
 }
 
 const nodeTypes = { block: NodeCard }
-const edgeOptions = { markerEnd: {type:MarkerType.ArrowClosed, color:'#719c92'}, style:{stroke:'#719c92',strokeWidth:2} }
+function Wire(props: EdgeProps) {
+  const { sourceX:x, sourceY:y, targetX:tx, targetY:ty } = props
+  let path = getBezierPath(props)[0]
+  if (tx < x) {
+    // Leave enough clearance for labels and for the two ports on a branch.
+    const mid = Math.abs(ty-y)<75 ? Math.min(y,ty)-68 : (ty+y)/2
+    path = `M${x} ${y} H${x+20} V${mid} H${tx-20} V${ty} H${tx}`
+  }
+  return <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} />
+}
+const edgeTypes = { wire: Wire }
+const edgeOptions = { type:'wire', markerEnd: {type:MarkerType.ArrowClosed, color:'#719c92'}, style:{stroke:'#719c92',strokeWidth:2} }
 const toNodes = (def: Definition): FlowNode[] => def.nodes.map(node => ({
   id: node.id, type: 'block', data: {kind: node.type, config: node.config}, position: {x:node.x,y:node.y},
 }))
@@ -93,9 +106,13 @@ function BlockSettings({ node, tools, change }: {
     {kind === 'search' && input('query','検索語')}
     {(kind === 'file' || kind === 'edit') && input('path','プロジェクト内の相対パス')}
     {kind === 'edit' && input('content','変更後の全文',7)}
+    {kind === 'repeat' && <>
+      <label>最大で戻る回数（1〜10）<input type="number" min={1} max={10} value={Number(config.limit)} onChange={e => update({limit:Number(e.target.value)})} /></label>
+      <small>「戻る」はもう一度行う手順の先頭へ、「終了」は上限時の処理へつなぎます。途中で終了するには直前に条件分岐を置きます。承認は毎回必要です。</small>
+    </>}
     {kind === 'condition' && <>
       <label>分岐条件<select value={String(config.test)} onChange={e => change(e.target.value === 'success' ? {test:'success'} : {test:e.target.value,value:config.value || ''})}>
-        <option value="success">終了コードが 0</option><option value="contains">文字列を含む</option><option value="equals">文字列と一致</option>
+        <option value="success">終了コードが 0</option><option value="contains">文字列を含む</option><option value="starts_with">指定した文字列で始まる</option><option value="equals">文字列と一致</option>
       </select></label>
       {config.test === 'success' ? <small>コマンドの直後に接続してください。</small> : input('value','比較する文字列')}
     </>}
@@ -103,7 +120,7 @@ function BlockSettings({ node, tools, change }: {
     {kind === 'command' && <label>プログラムと引数（1 行に 1 つ）<textarea className="mono" rows={5} placeholder={'python\n-m\npytest'}
       value={(config.argv as string[]).join('\n')} onChange={e => update({argv:e.target.value.split('\n')})}/></label>}
     {kind === 'output' && input('text','出力する文章',5,'空欄なら直前の結果を使用')}
-    <small className="pre">{'{{input}}　最初の入力\n{{result}}　直前の結果\n{{exit_code}}　終了コード'}</small>
+    <small className="pre">{'{{input}}　最初の入力\n{{result}}　直前の結果\n{{exit_code}}　終了コード\n{{iteration}}　現在の回数（初回は 1）'}</small>
   </div>
 }
 
@@ -163,7 +180,7 @@ export default function Editor({ state, act }: DesktopProps) {
       {id,type:'block',position:pos,data:{kind,config:{...blocks[kind].defaults}},selected:true}])
     if (insert) setEdges([...edges.filter(e => e.id !== link.id),
       {...link, target:id, selected:false},
-      {id:'next_'+id, source:id,target:target.id,sourceHandle:kind==='condition'?'yes':undefined,...edgeOptions}])
+      {id:'next_'+id, source:id,target:target.id,sourceHandle:kind==='condition'?'yes':kind==='repeat'?'no':undefined,...edgeOptions}])
     const name = required[kind]
     if (name && !base.tools.includes(name)) update({tools:[...base.tools,name]})
     setSelected(id); modified(); fit()
@@ -222,7 +239,7 @@ export default function Editor({ state, act }: DesktopProps) {
         })}
       </nav>
       <div className="board" ref={board}>
-        <ReactFlow<FlowNode,Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+        <ReactFlow<FlowNode,Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
           onInit={instance => { flow.current = instance }} fitView fitViewOptions={{maxZoom:1.05,padding:0.18}} minZoom={0.1} maxZoom={2}
           nodesDraggable={!readOnly} nodesConnectable={!readOnly} deleteKeyCode={readOnly ? null : ['Delete','Backspace']}
           onNodesChange={changes => {

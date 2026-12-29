@@ -115,6 +115,7 @@ def current(db, tid):
         raise ValueError("スレッドがありません。削除された可能性があります。")
     row["web"] = bool(row["web"])
     row["tools"] = json.loads(row["tools"])
+    row["folders"] = json.loads(row["folders"])
     return row
 
 
@@ -230,7 +231,19 @@ class Store:
                 for statement in SCHEMA.split(";"):
                     if statement.strip():
                         db.execute(statement)
-            elif version != 1:
+            if version in (0, 1):
+                db.execute("ALTER TABLE threads ADD COLUMN folders TEXT NOT NULL DEFAULT '[]'")
+                db.execute("ALTER TABLE threads ADD COLUMN report_dir TEXT")
+                if version == 1:
+                    for tid, raw in db.execute("SELECT id,tools FROM threads WHERE agent='coding'"):
+                        enabled = json.loads(raw)
+                        if "save_report" not in enabled:
+                            db.execute(
+                                "UPDATE threads SET tools=? WHERE id=?",
+                                (dump(enabled + ["save_report"]), tid),
+                            )
+                db.execute("PRAGMA user_version=2")
+            elif version != 2:
                 raise RuntimeError("このバージョンでは保存データを開けません。")
         if os.name != "nt":
             self.path.chmod(0o600)

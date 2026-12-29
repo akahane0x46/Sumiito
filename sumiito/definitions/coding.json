@@ -2,16 +2,108 @@
   "schema": 1,
   "id": "coding",
   "name": "コーディング",
-  "version": "1.0.0",
-  "role": "コードの理解、修正と検証を手伝ってください。保存済みの結果と現在のファイルを区別してください。必要な範囲だけを調査し、根拠のファイル名と行番号、原因候補を示してください。提案と適用済みの変更、テスト結果、残作業を明記してください。未実行のテストや拒否された変更を実施済みと扱わず、依頼のない編集やコマンド実行は避けてください。過去のエラーの説明だけなら再実行しないでください。",
-  "tools": ["list_files", "read_file", "search_files", "edit_file", "command"],
+  "version": "1.1.0",
+  "role": "コードの理解、修正と検証を手伝ってください。保存済みの結果と現在のファイルを区別してください。必要な範囲だけを調査し、根拠のファイル名と行番号、原因候補を示してください。提案と適用済みの変更、テスト結果、残作業を明記してください。未実行のテストや拒否された変更を実施済みと扱わず、依頼のない編集やコマンド実行は避けてください。過去のエラーの説明だけなら再実行しないでください。機能追加は既存構造と影響するテストを確認し、不具合調査は再現条件から呼び出し元と実装・テストまで追ってください。保存を依頼されたら根拠、原因候補、未確認事項と次の手順をまとめ、指定の保存先があれば save_report を使ってください。ツールの結果に応じて次の調査を選び、根拠が揃えば回答してください。さらに別の観点から調査できる場合のみ、回答の先頭に [[再調査]] と書き、判明事項と次に確認する点を引き継げます。許可がない場合や利用者の判断が必要な場合は再調査しないでください。",
+  "tools": [
+    "list_files",
+    "read_file",
+    "search_files",
+    "edit_file",
+    "command",
+    "save_report"
+  ],
   "nodes": [
-    {"id": "start", "type": "input", "x": 60, "y": 110, "config": {}},
-    {"id": "ask", "type": "llm", "x": 330, "y": 110, "config": {}},
-    {"id": "answer", "type": "output", "x": 600, "y": 110, "config": {}}
+    {
+      "id": "start",
+      "type": "input",
+      "x": 0,
+      "y": 110,
+      "config": {}
+    },
+    {
+      "id": "ask",
+      "type": "llm",
+      "x": 240,
+      "y": 110,
+      "config": {}
+    },
+    {
+      "id": "answer",
+      "type": "output",
+      "x": 770,
+      "y": 110,
+      "config": {}
+    },
+    {
+      "id": "more",
+      "type": "condition",
+      "x": 492,
+      "y": 110,
+      "config": {
+        "test": "starts_with",
+        "value": "[[再調査]]"
+      }
+    },
+    {
+      "id": "retry",
+      "type": "repeat",
+      "x": 492,
+      "y": -55,
+      "config": {
+        "limit": 2
+      }
+    },
+    {
+      "id": "continue",
+      "type": "instruction",
+      "x": 240,
+      "y": -55,
+      "config": {
+        "text": "元の依頼は「{{input}}」。上記の経過を踏まえて調査を続けてください（{{iteration}} 回目）。"
+      }
+    },
+    {
+      "id": "limit",
+      "type": "output",
+      "x": 770,
+      "y": -55,
+      "config": {
+        "text": "追加調査の上限に達しました。以下は調査途中の内容です。\n{{result}}"
+      }
+    }
   ],
   "edges": [
-    {"source": "start", "target": "ask"},
-    {"source": "ask", "target": "answer"}
+    {
+      "source": "start",
+      "target": "ask"
+    },
+    {
+      "source": "ask",
+      "target": "more"
+    },
+    {
+      "source": "more",
+      "target": "retry",
+      "branch": "yes"
+    },
+    {
+      "source": "more",
+      "target": "answer",
+      "branch": "no"
+    },
+    {
+      "source": "retry",
+      "target": "continue",
+      "branch": "yes"
+    },
+    {
+      "source": "retry",
+      "target": "limit",
+      "branch": "no"
+    },
+    {
+      "source": "continue",
+      "target": "ask"
+    }
   ]
 }

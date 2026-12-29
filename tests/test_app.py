@@ -386,3 +386,79 @@ def test_no_command_output_persisted_if_storage_refused(app, monkeypatch, tmp_pa
     assert "PRIVATERESULT" in approvals[1]["detail"]
     assert "PRIVATERESULT" not in approvals[2]["detail"]
     assert "PRIVATERESULT" not in str(app.state())
+
+
+def test_code_investigation_and_report(app, tmp_path, monkeypatch):
+    main, extra, output = [tmp_path / name for name in ("main", "library", "reports")]
+    for folder in (main, extra, output):
+        folder.mkdir()
+    (extra / "core.py").write_text("answer = 42", encoding="utf-8")
+    app.dispatch("update", {"project": str(main), "folders": [str(extra)], "report_dir": str(output)})
+    assert app.state()["thread"]["agent"] == "coding"
+    terminal = Terminal(app)
+    terminal.command("/folders")
+    tid = app.tid
+    app.start()
+    assert app.state()["thread"]["folders"] == [] and not app.state()["thread"]["report_dir"]
+    app.start(tid)
+    assert app.state()["thread"]["folders"] == [str(extra)]
+
+    def investigate(invoke):
+        result = invoke("read_file", {"workspace": 2, "path": "core.py"})
+        assert "answer = 42" in result["text"]
+        return invoke("save_report", {"path": "結果.md", "content": "# 根拠\ncore.py:1"})["text"]
+
+    calls = model(monkeypatch, investigate)
+    run, seen = turn(app, "バグを調査し保存", [True, True, False])
+    assert run.status == "denied" and not (output / "結果.md").exists()
+    assert [a["kind"] for a in seen] == ["read", "bedrock", "edit"]
+    assert str(extra) in seen[0]["detail"] and str(output) in seen[2]["detail"]
+    assert calls[0][1]["read_file"]["inputSchema"]["json"]["properties"]["workspace"]["enum"] == [1, 2]
+    run, seen = turn(app, "調査結果を保存", [True] * 4)
+    assert run.status == "success" and (output / "結果.md").read_text(encoding="utf-8").endswith(
+        "core.py:1"
+    )
+    assert not (main / "結果.md").exists()
+    terminal.command("/remove 2")
+    terminal.command("/report -")
+    assert not app.state()["thread"]["folders"] and not app.state()["thread"]["report_dir"]
+    terminal.command(f"/add {extra}")
+    terminal.command(f"/report {output}")
+    with pytest.raises(ValueError):
+        terminal.command(f"/add {main}")
+    app.dispatch("update", {"project": None})
+    assert not app.state()["thread"]["folders"] and not app.state()["thread"]["report_dir"]
+
+
+@pytest.mark.parametrize("name", ["../bad.md", "/bad.md", "C:\\bad.md", "x.py", ".env.md", "a/b.txt"])
+def test_no_escape_from_report_folder(tmp_path, name):
+    from sumiito import tools
+
+    with pytest.raises(ValueError):
+        tools.execute(
+            "save_report",
+            {"path": name, "content": "test"},
+            project=str(tmp_path),
+            report_dir=str(tmp_path),
+            servers={},
+            approve=lambda *_: pytest.fail("unsafe path"),
+            check=lambda: None,
+            event=lambda *_: None,
+        )
+
+
+def test_migrate_existing_user_data(tmp_path):
+    import sqlite3
+
+    from sumiito.store import SCHEMA, current
+
+    with sqlite3.connect(tmp_path / "history.sqlite3") as db:
+        db.executescript(SCHEMA)
+        db.execute(
+            "INSERT INTO threads VALUES ('old','Title',NULL,'research','auto',1,'[]','time',0,NULL)"
+        )
+    store = Store(tmp_path)
+    with store.connect() as db:
+        row = current(db, "old")
+        assert row["title"] == "Title" and not row["folders"] and row["report_dir"] is None
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2

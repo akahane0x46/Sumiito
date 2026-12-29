@@ -88,7 +88,7 @@ def build(variant: str, single: bool = False) -> Path:
     if desktop:
         __import__("webview")
         if os.name == "nt":
-            args += ["--hide-console", "hide-early"]
+            args += ["--hide-console", "hide-early", "--icon", str(ROOT / "frontend/sumiito.ico")]
         args += ["--add-data", f"{ROOT / 'sumiito/static'}:sumiito/static"]
         if sys.platform == "linux":
             __import__("gi")

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Cpu, Database, FolderOpen, Globe2, LoaderCircle, Plug, PlugZap, RefreshCw, Search, ServerCog, Trash2, PanelsTopLeft } from 'lucide-react'
 import { pretty, toggle, toolLabels, type DesktopProps, type Server, type Thread } from './bridge'
 import { Confirm, Dialog, IconButton, Switch } from './ui'
@@ -49,6 +49,12 @@ function Amazon({ state, act }: DesktopProps) {
   }
   return <div className="stack">
     <h3>Amazon Bedrock</h3>
+    <details><summary>はじめて設定する場合</summary>
+      <p>① AWS 管理者が、実行する IAM ロールまたは許可セットに、モデル一覧（ListFoundationModels、ListInferenceProfiles）と対象モデルの推論権限（InvokeModel）を付与します。</p>
+      <p>② EC2 ではインスタンスにロールを割り当てます。PC では AWS の設定ファイルに登録したプロファイル名を入力し、モデルを使うリージョンを指定します。</p>
+      <p>③ 「設定のみ保存」→「認証元を確認」→「設定を保存してモデル一覧を更新」の順に進み、自動選定を許可するモデルにチェックを付けます。コード支援にはツール対応のモデルを選びます。</p>
+      <small>推論には AWS の利用料がかかります。Web 検索は任意です。</small>
+    </details>
     <div className="fields">
       <label>AWS プロファイル<input value={profile} onChange={e => setProfile(e.target.value)} placeholder="既定の認証設定" /></label>
       <label>リージョン<input value={region} onChange={e => setRegion(e.target.value)} placeholder="ap-northeast-1" /></label>
@@ -171,18 +177,29 @@ function LocalSettings({ state, act }: DesktopProps) {
 }
 
 function Appearance({state,act}: DesktopProps) {
+  const [startup, setStartup] = useState<boolean>()
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { void act<boolean>('startup').then(setStartup) }, [act])
   const [values,set] = useState(() => ({transparency:state.settings.transparency,widget_size:state.settings.widget_size,chat_width:state.settings.chat_width,chat_height:state.settings.chat_height}))
   const ranges = [
     ['transparency','背景の透明度',0,100,1],['widget_size','常駐アイコン',28,84,2],
     ['chat_width','小窓の幅',320,760,10],['chat_height','会話中の高さ',360,900,10],
   ] as const
   return <div className="stack sliders">
+    <div className="setting-line"><b>ログイン時に自動起動</b>
+      <Switch label="ログイン時に自動起動" active={!!startup} disabled={startup===undefined || saving} onClick={async ()=>{
+        setSaving(true)
+        const next = await act<boolean>('startup',{enabled:!startup})
+        if(next!==undefined) setStartup(next)
+        setSaving(false)
+      }}/></div>
+    {startup && <small>この実行ファイルから常駐アイコンで起動します。移動する前にオフにしてください。</small>}
     {ranges.map(([key,label,min,max,step]) => <label key={key}>{label}<output>{values[key]} {key==='transparency'?'%':'px'}</output>
       <input type="range" aria-label={label} min={min} max={max} step={step} value={values[key]}
         onChange={e=>set({...values,[key]:Number(e.target.value)})} /></label>)}
-    <small>100% で背景が透明になります。設定と確認画面には背景が残ります。</small>
     <div className="row"><button onClick={()=>set({transparency:12,widget_size:42,chat_width:360,chat_height:460})}>既定に戻す</button>
     <button className="primary" onClick={()=>act('settings',values)}>適用して保存</button></div>
+    <small>100% で背景が透明になります。設定と確認画面には背景が残ります。</small>
   </div>
 }
 
