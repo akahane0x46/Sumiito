@@ -14,6 +14,7 @@
 | --- | --- |
 | Windows x64 常駐GUI | [sumiito-gui-windows-amd64.exe](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-windows-amd64.exe) |
 | Windows x64 CLI | [sumiito-cli-windows-amd64.exe](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-windows-amd64.exe) |
+| macOS Apple Silicon 常駐GUI・CLI兼用 | [sumiito-gui-darwin-arm64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-darwin-arm64) |
 | macOS Intel 常駐GUI | [sumiito-gui-darwin-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-darwin-x86_64) |
 | macOS Intel CLI | [sumiito-cli-darwin-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-darwin-x86_64) |
 | Linux x86-64 常駐GUI | [sumiito-gui-linux-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-linux-x86_64) |
@@ -30,7 +31,7 @@ WindowsではGUI版をダブルクリックし、右下のアイコンをクリ�
 
 **ログイン時に常駐する**　GUI の実行ファイルを使い続ける場所に置き、「… → 設定 → 表示 → ログイン時に自動起動」をオンにします。初期状態はオフです。このスイッチはすぐに反映されます。次のログイン時は小さなアイコンだけで始まり、前の操作を自動実行しません。実行ファイルの場所を変更する場合は、移動前に一度オフにし、移動後にオンに戻してください。
 
-macOS の Intel 版は単体の実行ファイルです。ターミナルで `chmod +x sumiito-gui-darwin-x86_64` を実行後、`./sumiito-gui-darwin-x86_64` で起動します。署名・公証は行っておらず、OS のセキュリティ設定によっては実行が制限されます。CI でビルドと同梱 CLI・MCP の起動を確認しました。実機での小窓の動作は未確認です。
+macOS は Apple Silicon 用（arm64）と Intel 用（x86_64）から選びます。Apple Silicon ではターミナルで `chmod +x sumiito-gui-darwin-arm64` を実行後、`./sumiito-gui-darwin-arm64` で常駐表示、`./sumiito-gui-darwin-arm64 cli` で CLI を開きます。Intel では `chmod +x sumiito-gui-darwin-x86_64` を実行後、`./sumiito-gui-darwin-x86_64` で起動します。署名・公証は行っておらず、OS のセキュリティ設定によっては実行が制限されます。CI でビルドと同梱 CLI・MCP の起動を確認しました。実機での小窓の動作は未確認です。
 
 Linux の GUI は UTF-8 環境で `chmod +x sumiito-gui-linux-x86_64` を実行後、`./sumiito-gui-linux-x86_64` で起動します。Debian 12 の X11 仮想画面で小窓の開閉を確認しました。デスクトップ環境、GTK 3 と WebKitGTK 4.1 が必要です。Wayland やウィンドウマネージャーによっては最前面・位置・透過に制限があります。自動起動には XDG Autostart 対応のデスクトップを使います。
 
