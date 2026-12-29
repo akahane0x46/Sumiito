@@ -35,7 +35,7 @@ On Ubuntu 24.04 install these additional packages first.
 ```sh
 sudo apt-get update
 sudo apt-get install -y libgirepository1.0-dev gobject-introspection libcairo2-dev pkg-config gir1.2-gtk-3.0 gir1.2-webkit2-4.1
-python -m pip install "pywebview[gtk]>=6,<7"
+python -m pip install "pywebview>=6,<7" "PyGObject==3.50.0" pycairo
 ```
 
 Build the desktop bundle on the target OS.
@@ -55,7 +55,7 @@ To build a standalone file with its license notices embedded, append `--single` 
 
 The build script tests each executable in a temporary data directory, checks both standard definitions, and calls the bundled stdio MCP server. These automated checks do not exercise native windows. Before distributing an archive, test desktop focus, Japanese text input, window placement, session sharing, shutdown and offline recovery on a clean machine. The scripts produce unsigned, unnotarized development artifacts.
 
-The GitHub Actions workflow runs tests on push and pull requests. Its manual run adds separate CLI and GUI builds on three operating systems. It stores short-lived test artifacts without publishing a release.
+The GitHub Actions workflow runs tests on push and pull requests. Its manual run adds separate CLI and GUI builds on three operating systems. Select `macos-15-intel` for x86-64 or `macos-15` for Apple Silicon when dispatching it. It stores short-lived test artifacts without publishing a release. Regenerate the Windows icon from the built widget with `node frontend/test/icon.mjs` using Chrome. The command uses the same browser configuration as the UI tests.
 
 Each archive contains the project license and `THIRD-PARTY-NOTICES.txt`. The latter collects installed Python package notices and, for the desktop, the web dependencies recorded in the npm lockfile. Review native redistributables and missing license files before release. In particular, [proxy_tools 0.1.0](https://pypi.org/project/proxy_tools/0.1.0/) declares MIT in its package metadata and carries a BSD attribution in its source header. The build preserves both pieces of information for review.
 

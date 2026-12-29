@@ -14,6 +14,9 @@
 | --- | --- |
 | Windows x64 常駐GUI | [sumiito-gui-windows-amd64.exe](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-windows-amd64.exe) |
 | Windows x64 CLI | [sumiito-cli-windows-amd64.exe](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-windows-amd64.exe) |
+| macOS Intel 常駐GUI | [sumiito-gui-darwin-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-darwin-x86_64) |
+| macOS Intel CLI | [sumiito-cli-darwin-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-darwin-x86_64) |
+| Linux x86-64 常駐GUI | [sumiito-gui-linux-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-linux-x86_64) |
 | Linux x86-64 CLI | [sumiito-cli-linux-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-linux-x86_64) |
 
 WindowsではGUI版をダブルクリックし、右下のアイコンをクリックします。Microsoft Edge WebView2 Runtime が必要です。初回起動は展開に数秒かかることがあります。GUI版でも引数に `cli` を付けるとターミナルから使えます。ライセンス表示は引数 `licenses` で開けます。
@@ -25,11 +28,20 @@ WindowsではGUI版をダブルクリックし、右下のアイコンをクリ�
 
 ![表示設定](docs/images/appearance.png)
 
-## 推論の設定
+**ログイン時に常駐する**　GUI の実行ファイルを使い続ける場所に置き、「… → 設定 → 表示 → ログイン時に自動起動」をオンにします。初期状態はオフです。このスイッチはすぐに反映されます。次のログイン時は小さなアイコンだけで始まり、前の操作を自動実行しません。実行ファイルの場所を変更する場合は、移動前に一度オフにし、移動後にオンに戻してください。
 
-「モデル設定」または「… → 設定 → モデル」で AWS プロファイル名とリージョンを指定します。ロールを使う場合はプロファイル名を空にします。認証元を確認し、一覧を更新して自動選定を許可する候補を選びます。固定したい場合は小窓下部でモデルを指定します。モデル一覧は利用可否の目安です。推論には料金が発生する場合があります。
+macOS の Intel 版は単体の実行ファイルです。ターミナルで `chmod +x sumiito-gui-darwin-x86_64` を実行後、`./sumiito-gui-darwin-x86_64` で起動します。署名・公証は行っておらず、OS のセキュリティ設定によっては実行が制限されます。CI でビルドと同梱 CLI・MCP の起動を確認しました。実機での小窓の動作は未確認です。
 
-[VM の認証設定](docs/aws.md)では、EC2 のインスタンスロール、ECS のタスクロール、AWS 外の VM で認証ヘルパーを使う方法を説明しています。Sumiito のためにサーバーやデータベースを AWS 上へデプロイする必要はありません。
+Linux の GUI は UTF-8 環境で `chmod +x sumiito-gui-linux-x86_64` を実行後、`./sumiito-gui-linux-x86_64` で起動します。Debian 12 の X11 仮想画面で小窓の開閉を確認しました。デスクトップ環境、GTK 3 と WebKitGTK 4.1 が必要です。Wayland やウィンドウマネージャーによっては最前面・位置・透過に制限があります。自動起動には XDG Autostart 対応のデスクトップを使います。
+
+## Amazon Bedrock の設定
+
+[認証元・IAM ポリシー例・エラー別の確認方法](docs/aws.md) に、AWS コンソールの操作場所と設定例があります。
+
+1. **AWS 側**　Bedrock のモデルカタログで、使うリージョンとモデルを決めます。コード支援にはツール使用対応のモデルを選びます。実行するロールまたは許可セットに `bedrock:ListFoundationModels`、`bedrock:ListInferenceProfiles`、利用するモデルの `bedrock:InvokeModel` を付与します。`bedrock:GetFoundationModelAvailability` は利用状況の追加確認用です。推論プロファイル経由の場合は振り分け先のモデルにも権限が必要です。
+2. **PC・VM 側**　EC2 はインスタンスに IAM ロールを割り当てます。通常の PC や AWS 外の VM は AWS のプロファイルを設定します。SSO は期限切れ時に再ログインしてください。認証ヘルパーが有効期限を返す構成や EC2 ロールでは、SDK が一時認証情報を更新します。
+3. **隅糸側**　「… → 設定 → モデル」でリージョンと AWS プロファイル名を入力します。EC2 ロールの場合は名前を空欄にします。「設定のみ保存」→「認証元を確認」→「設定を保存してモデル一覧を更新」と進み、候補にチェックを付けます。固定する場合は小窓下部から選びます。認証元の確認や一覧取得だけでは推論の成功は保証されません。
+4. **動作確認**　「こんにちは、とだけ返してください」など短文を送ります。ここで初めて推論料が発生する場合があります。Web 検索は未設定のままで構いません。ECS や Lambda へのデプロイも不要です。
 
 ### Tera Term などから Linux VM で使う
 
@@ -62,15 +74,60 @@ chmod +x sumiito-cli-linux-x86_64
 
 Web 検索は任意です。利用する場合だけ [Brave Search API](https://brave.com/search/api/) のキーを環境変数 `BRAVE_SEARCH_API_KEY` に設定して起動します。検索時は検索語と送信先を確認します。公開ページの取得時は URL を確認し、転送先は自動追跡しません。
 
+## クローン済みのプロジェクトを調査する
+
+1. 小窓の右下にあるフォルダのボタンを開き、「プロジェクトを選択」で、手元にクローンしたリポジトリのルートを選びます。日常調査で初めてフォルダを指定すると「コーディング」に切り替わります。
+2. 関連するライブラリや別のリポジトリがあれば「作業フォルダを追加」で選びます。主プロジェクトが 1、追加分が選択順に 2〜16 です。フォルダの指定はスレッドごとに保存されます。
+3. ファイルで受け取りたい場合は「調査レポートの保存先」に既存のフォルダを選び、「保存」を押します。プロジェクト外のフォルダも指定できます。この指定だけでレポート用のフォルダ全体が調査対象に加わることはありません。
+4. 依頼を入力し、必要な参照と Bedrock への送信を確認します。保存を依頼すると、`save_report` で保存先直下の Markdown またはテキストファイルの差分が表示されます。確認後に許可すると書き込まれます。コード編集とコマンド実行も個別に承認します。
+
+**不具合調査の依頼例**
+
+> 設定を保存しても再起動すると元に戻ります。フォルダ 1 の画面からフォルダ 2 の保存処理まで追い、原因候補と根拠のファイル名・行番号、再現手順を保存先の「調査.md」にまとめてください。コード変更は不要です。
+
+**機能追加の依頼例**
+
+> CSV 出力に日付範囲の指定を追加したいです。影響する画面と API を調べ、実装案と必要なテストを整理してください。変更する前に差分を見せてください。
+
+同じ設定を CLI の起動時に渡せます。以下はフォルダが既に存在する場合の例です。
+
+```sh
+./sumiito-cli-linux-x86_64 cli --project ./app --add-folder ./library --report-dir ./reports
+```
+
+対話中は `/project ./app`、`/add ./library`、`/report ./reports` で指定し、`/folders` で番号を確認します。`/remove 2` は追加フォルダの指定を外し、`/report -` はレポート保存先を解除します。主プロジェクトを変更すると、追加フォルダと保存先の指定も解除されます。ディスク上のファイルは残ります。
+
 ## エージェントを作る
 
 「… → エージェント編集」で標準定義を複製します。ブロックを置き、端子をドラッグして接続します。入力には `{{input}}`、直前の結果には `{{result}}`、コマンドの終了コードには `{{exit_code}}` を使えます。検証と模擬実行の後に保存します。
+
+### 繰り返しと条件分岐
+
+標準の「コーディング」「日常調査」では、Bedrock がツールの結果を見て次の操作を選びます。例えば、一覧から候補を探し、関連箇所を検索して実装を読み、さらに呼び出し元を調べられます。モデルが回答の先頭に `[[再調査]]` を返す場合は、標準の条件分岐が途中経過と元の依頼を引き継ぎ、最大 2 回追加調査します。根拠が揃うとその時点で終了します。
+
+自作の手順では、例えば「MCP ツール → 条件分岐（結果が完了と一致）→ はいなら出力、いいえなら繰り返し」と接続します。「戻る」を MCP ツールへ、「終了」を上限時の出力へつなぎます。引数の `{{iteration}}` は初回 1、次回 2 と進みます。回数の上限はブロックごとに 1〜10 回です。終了コード 0 の判定はコマンドの直後に使えます。承認の拒否や中断後は自動でやり直しません。
+
+1 件の依頼は合計 16 回のツール実行、200 ブロック、10 分までです。モデルを繰り返し呼び出すと、その分の推論料が発生します。実行経路は起動ログで確認できます。
 
 ![エージェント編集](docs/images/editor.png)
 
 定義をJSONで書き出し、別環境で `/validate ファイル.json`、`/import ファイル.json` を実行します。会話、実行許可、接続設定は移りません。MCP は同じサーバーIDとツール名で割り当てます。`/dry ID 入力` は模擬実行、`/run ID 入力` は実行です。同梱の `local_research` はリンク抽出と資料比較、`local_coding` は Python コードの構造解析とテスト出力の整理を行います。
 
+### AWS なしで MCP の繰り返しを試す
+
+[サンプル定義 find-links.json](examples/find-links.json) をダウンロードします。主プロジェクトの直下に `note-1.md` と `note-2.md` を用意し、1 件目はリンクのない文章、2 件目は `https://example.org/test` を含む文章にします。サンプルの JSON ファイルを置いた場所に合わせて、次のパスを調整してください。
+
+```text
+/validate examples/find-links.json
+/import examples/find-links.json
+/run find-links note-
+```
+
+ファイルの参照、同梱 MCP サーバーの起動、`extract_links` の実行を確認します。1 件目にリンクがなければ 2 件目へ進み、見つかったファイル名とリンクを返します。URL にはアクセスしません。最大 3 件を読み、途中でファイルが存在しない場合はそこで止まります。GUI でも「エージェント編集 → 取込」で同じ定義を開けます。
+
 ## 保存先と安全性
+
+v0.2.0 で既存の履歴を初めて開くと、フォルダ設定用の項目を追加します。更新前に旧版を終了してください。更新後の履歴は旧版では開けないため、旧版に戻す可能性がある場合は事前にデータフォルダをバックアップしてください。
 
 会話と詳細な実行記録はユーザー別の SQLite に保存します。Windows は `%LOCALAPPDATA%\Sumiito`、Linux は `$XDG_DATA_HOME/sumiito` または `~/.local/share/sumiito`、macOS は `~/Library/Application Support/Sumiito` です。`SUMIITO_HOME` で変更できます。同じPC・OSユーザー・保存領域で共有し、PC と VM の間は同期しません。
 

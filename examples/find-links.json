@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "find-links",
+  "name": "資料のリンクを探す",
+  "version": "1.0.0",
+  "role": "番号順にローカル資料を参照し、リンクが見つかった時点で結果を表示します。",
+  "tools": ["read_file", "local_research__extract_links"],
+  "nodes": [
+    {"id": "start", "type": "input", "x": 0, "y": 180, "config": {}},
+    {"id": "read", "type": "file", "x": 240, "y": 180, "config": {"path": "{{input}}{{iteration}}.md"}},
+    {"id": "extract", "type": "tool", "x": 480, "y": 180, "config": {"name": "local_research__extract_links", "args": {"text": "{{result}}"}}},
+    {"id": "empty", "type": "condition", "x": 720, "y": 180, "config": {"test": "equals", "value": "リンクなし"}},
+    {"id": "again", "type": "repeat", "x": 720, "y": 0, "config": {"limit": 2}},
+    {"id": "found", "type": "output", "x": 980, "y": 180, "config": {"text": "{{input}}{{iteration}}.md\n{{result}}"}},
+    {"id": "end", "type": "output", "x": 980, "y": 0, "config": {"text": "3 件を確認しました。リンクはありません。"}}
+  ],
+  "edges": [
+    {"source": "start", "target": "read"},
+    {"source": "read", "target": "extract"},
+    {"source": "extract", "target": "empty"},
+    {"source": "empty", "target": "again", "branch": "yes"},
+    {"source": "empty", "target": "found", "branch": "no"},
+    {"source": "again", "target": "read", "branch": "yes"},
+    {"source": "again", "target": "end", "branch": "no"}
+  ]
+}
