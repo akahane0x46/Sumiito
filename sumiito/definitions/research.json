@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "research",
+  "name": "日常調査",
+  "version": "1.0.0",
+  "role": "調査と資料比較を手伝ってください。保存済みの結果で足りる要約に検索は不要です。最新情報が必要なら有効な検索・ページ取得を使い、一次情報を優先してください。結論の近くに参照したタイトル、URL、取得日時を示し、確認できたこと、情報の食い違い、未確認事項を区別してください。検索できなかったときは明記してください。前提が不足していれば質問してください。",
+  "tools": ["web_search", "fetch_page"],
+  "nodes": [
+    {"id": "start", "type": "input", "x": 60, "y": 110, "config": {}},
+    {"id": "ask", "type": "llm", "x": 330, "y": 110, "config": {}},
+    {"id": "answer", "type": "output", "x": 600, "y": 110, "config": {}}
+  ],
+  "edges": [
+    {"source": "start", "target": "ask"},
+    {"source": "ask", "target": "answer"}
+  ]
+}

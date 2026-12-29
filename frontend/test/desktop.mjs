@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { createInterface } from 'node:readline'
+import { chromium } from 'playwright-core'
+
+// A standalone Chrome installation is sufficient. No app server or live AWS profile is used.
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const local = root + (process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+const python = process.env.PYTHON || (existsSync(local) ? local : 'python')
+const browser = await chromium.launch(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'})
+const app = spawn(python, ['-u', '-m', 'frontend.test.ui_bridge'], {cwd:root, env:{...process.env, PYTHONUTF8:'1'}, stdio:['pipe','pipe','inherit']})
+const pending = []
+const errors = []
+const calls = []
+createInterface({input:app.stdout}).on('line', line => pending.shift()(JSON.parse(line)))
+app.on('exit', code => { if (code) console.error('Python bridge exited', code) })
+const scenarios = new URL('../test-results/',import.meta.url)
+mkdirSync(scenarios, {recursive:true})
+const screenshot = (page,name) => page.screenshot({path:fileURLToPath(new URL(name + '.png',scenarios))})
+const button = (page,name) => page.getByRole('button',{name,exact:true}).first()
+
+async function open(view,width,height) {
+  const page = await browser.newPage({viewport:{width,height}})
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+  await page.exposeFunction('testCall', (action, args) => new Promise(resolve => {
+    calls.push([action,args])
+    pending.push(resolve)
+    app.stdin.write(JSON.stringify([view,action,args]) + '\n')
+  }))
+  await page.addInitScript(() => { window.pywebview = {api:{call:window.testCall}} })
+  await page.goto(new URL('../../sumiito/static/index.html#' + view,import.meta.url).href)
+  return page
+}
+
+try {
+  const widget = await open('widget',42,42)
+  await button(widget,'Sumiito を開く').click()
+  assert.equal(calls.at(-1)[0],'chat')
+  await screenshot(widget,'widget')
+  await widget.close()
+  const chat = await open('chat',360,152)
+  await chat.getByLabel('メッセージ',{exact:true}).waitFor()
+  await screenshot(chat,'chat')
+  await button(chat,'メニュー').click()
+  await chat.setViewportSize({width:360,height:460})
+  await button(chat,'設定').click()
+  await chat.getByRole('slider',{name:'背景の透明度'}).fill('48')
+  await button(chat,'適用して保存').click()
+  await chat.waitForFunction(()=>document.querySelector('.desktop').style.backgroundColor.includes('0.52'))
+  await chat.locator('.settings-body').evaluate(el=>el.scrollTop=0)
+  await screenshot(chat,'appearance')
+  await button(chat,'MCP').click()
+  await chat.getByText('local_coding',{exact:true}).waitFor()
+  await screenshot(chat,'settings')
+  await chat.keyboard.press('Escape')
+  await chat.getByLabel('エージェント',{exact:true}).selectOption('sample')
+  await chat.locator('label.compact-select').first().getByText('確認テスト',{exact:true}).first().waitFor()
+  const prompt = 'ローカル動作の確認 <img src="invalid">'
+  await chat.getByLabel('メッセージ',{exact:true}).fill(prompt)
+  await button(chat,'送信').click()
+  await chat.getByRole('dialog',{name:'操作の確認'}).waitFor()
+  await screenshot(chat,'approval')
+  await button(chat,'今回のみ許可').click()
+  await chat.locator('article.assistant').waitFor()
+  assert.equal(await chat.locator('article.assistant .message-text').innerText(),prompt)
+  assert.equal(await chat.locator('article img').count(),0)
+  await button(chat,'起動ログ').click()
+  await chat.locator('details.event').first().waitFor()
+  await screenshot(chat,'logs')
+  await chat.keyboard.press('Escape')
+  await button(chat,'新しいスレッド').click()
+  await chat.locator('article').first().waitFor({state:'detached'})
+  await button(chat,'スレッド一覧').click()
+  await chat.locator('nav button').filter({hasText:'ローカル動作の確認'}).click()
+  await chat.getByText('前回の作業',{exact:true}).waitFor()
+  await button(chat,'メニュー').click()
+  await button(chat,'スレッドを削除').click()
+  await button(chat,'削除する').click()
+  await chat.getByText('スレッドを選択してください').waitFor()
+  await button(chat,'スレッド一覧').click()
+  await chat.locator('nav button').first().click()
+  await chat.getByLabel('メッセージ',{exact:true}).waitFor()
+  await chat.close()
+  const editor = await open('editor',1140,730)
+  await editor.locator('.react-flow__edge').first().waitFor({state:'attached'})
+  assert.equal(await editor.locator('.flow-block').count(),3)
+  await button(editor,'複製').click()
+  await button(editor,'検証').click()
+  await editor.getByText('定義は有効です。').waitFor()
+  await screenshot(editor,'editor')
+  await button(editor,'模擬実行').click()
+  await button(editor,'試す').click()
+  await editor.locator('pre').filter({hasText:'模擬応答'}).waitFor()
+  await editor.keyboard.press('Escape')
+  await button(editor,'保存').click()
+  await editor.getByText('保存しました',{exact:true}).waitFor()
+  await button(editor,'条件分岐').click()
+  assert.equal(await editor.locator('.flow-block').count(),4)
+  await button(editor,'検証').click()
+  await editor.getByRole('alert').waitFor()
+  await editor.close()
+  assert.deepEqual(errors,[])
+  console.log('Desktop checks passed: widget, SQLite conversation, approval, logs, isolation, deletion, settings, workflow editor and offline simulation.')
+} finally {
+  await browser.close()
+  app.stdin.end()
+}
