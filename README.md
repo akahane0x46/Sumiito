@@ -25,11 +25,17 @@ The binaries include Python and the required packages. The desktop binary also i
 
 ## Set up Amazon Bedrock
 
-Open the corner icon, then choose the AWS connection tab in Settings. In the terminal, enter `/aws setup`. The interface is in Japanese. The three choices, in order, are to use existing AWS settings, get guided setup, or prepare a request for your administrator.
+If the AWS CLI already works or your VM has an EC2 instance role, **no text entry is required in the desktop app**. Open the corner icon, choose the AWS connection button, check the destination, then confirm the identity and model. The interface is in Japanese. The connection applies to this thread and, by default, new threads on this device.
 
-1. Select an existing AWS profile or leave the profile empty for the AWS SDK credential chain, including EC2 instance roles. Choose direct access, a specific IAM role, or an assigned IAM Identity Center role. The built-in device login works from a headless VM without the AWS CLI. For personal browser sign-in, use [AWS CLI v2.32.0 or later](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) to run `aws login --profile sumiito` outside the app, then enter `sumiito` as the profile. Add `--remote` on a VM.
-2. Check the source identity, target account, role and Bedrock region. Confirm to fetch the catalog. Select one or more chat models and review their destination regions. Cross-region inference is off by default. The wizard can generate a permission request and repeat the checks after an administrator grants access. It never changes IAM, subscribes to a model or runs a test inference.
-3. Save the connection for the current thread. Send a message with Ctrl+Enter or the arrow. Inference can incur charges. You can use Bedrock without a web search provider or additional AWS servers. See the [step-by-step AWS guide in Japanese](docs/aws.md) for IAM examples and troubleshooting.
+In the terminal, start Sumiito and enter `/aws setup`. Review the account, region and model and type `yes`. To switch roles, enable the role switch and paste the target IAM role ARN, or enter the following command with your role ARN.
+
+```text
+/aws setup --role arn:aws:iam::012345678901:role/team/BedrockRole
+```
+
+Quick setup checks the identity through STS and skips catalog discovery. It uses the SDK region (Tokyo if unset) and [Amazon Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html). Override them with `/aws setup --profile dev --region ap-northeast-1 --model amazon.nova-lite-v1:0`. The selected principal needs `bedrock:InvokeModel` for that regional model. Verify regional availability if you change the region. Setup does not test inference or modify IAM. Your first message can incur charges.
+
+Existing credentials from `aws configure` work without another login. Use a separate profile for [AWS CLI browser sign-in](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html). For built-in IAM Identity Center device login, model discovery or cross-region profiles, open advanced settings or use `/aws advanced`. See the [illustrated AWS guide in Japanese](docs/aws.md). Web search is optional.
 
 ## Resume a conversation
 
@@ -50,15 +56,14 @@ Use `/folders`, `/add PATH`, `/remove 2` or `/report PATH` inside a session. The
 ## Working from a terminal
 
 ```text
-/aws setup
 /aws list
-/aws use dev
+/aws use bedrock
 /aws status
 /agent research
 /web off
 ```
 
-Replace `dev` with a saved connection name. To make it the default for new threads, set `SUMIITO_AWS_CONNECTION=dev` in the private application data directory’s `.env` file. A failed switch pauses sending. After reauthentication, select the connection again and use `/retry` for a held, unsent request. Use `/model MODEL_ID` to pin a thread, or `/model auto` to choose locally for each request. `/help` lists available commands.
+Replace `bedrock` with a saved connection name. To override the default for new threads, set `SUMIITO_AWS_CONNECTION=bedrock` in the private application data directory’s `.env` file. A failed switch pauses sending. After reauthentication, select the connection again and use `/retry` for a held, unsent request. Use `/model MODEL_ID` to pin a thread, or `/model auto` to choose locally for each request. `/help` lists available commands.
 
 - **Research** can compare supplied information and work with approved sources. Optional Brave Search reads `BRAVE_SEARCH_API_KEY` from the environment. Use `/web test` for an approved connectivity check. Page retrieval accepts public HTTP(S) text and skips redirects.
 - **Coding** is selected when starting with `cli --project .`. File reading, sending excerpts, applying diffs and running commands require separate approval. Inspect the destination and arguments before typing `yes`. Commands and MCP processes run with your user privileges. Use a dedicated VM for isolation.
@@ -70,7 +75,7 @@ Try the [offline MCP example](examples/find-links.json) with a project containin
 
 ## Storage and limits
 
-Close earlier versions before starting v0.3.0. The first launch upgrades the local database. Back up the data directory first if you need to roll back to an earlier version.
+Close earlier versions before starting v0.3.1. The first launch upgrades the local database. Back up the data directory first if you need to roll back to an earlier version.
 
 The per-user SQLite store lives in the OS application data directory. Set `SUMIITO_HOME` to choose a different private local directory. Project `.sumiito/` files only contain IDs, timestamps and run states. Change the journal location with `/logdir PATH`. `/revoke` excludes previous context from subsequent sends. Local history and workflow editing work offline. Inference requires Bedrock. Review the [security notes](SECURITY.md) before using a sensitive project.
 

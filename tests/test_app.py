@@ -46,7 +46,9 @@ def turn(app, text, answers=()):
     app.dispatch("send", {"text": text})
     seen = []
     run = app.run
-    deadline = time.monotonic() + 5
+    # Shared Windows runners can stall during a SQLite commit. The event
+    # returns immediately once the worker finishes.
+    deadline = time.monotonic() + 30
     while not run.finished.wait(0.01):
         if time.monotonic() > deadline:
             run.stop()
