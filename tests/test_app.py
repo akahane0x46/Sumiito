@@ -461,4 +461,4 @@ def test_migrate_existing_user_data(tmp_path):
     with store.connect() as db:
         row = current(db, "old")
         assert row["title"] == "Title" and not row["folders"] and row["report_dir"] is None
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3

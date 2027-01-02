@@ -1,3 +1,4 @@
+import { Aws } from './Aws'
 import { useEffect, useState } from 'react'
 import { Check, Cpu, Database, FolderOpen, Globe2, LoaderCircle, Plug, PlugZap, RefreshCw, Search, ServerCog, Trash2, PanelsTopLeft } from 'lucide-react'
 import { pretty, toggle, toolLabels, type DesktopProps, type Server, type Thread } from './bridge'
@@ -49,6 +50,7 @@ function Amazon({ state, act }: DesktopProps) {
   }
   return <div className="stack">
     <h3>Amazon Bedrock</h3>
+    {settings.connection!=='__legacy__'?<p>接続先　{settings.spec?.name||'未接続'} ・ {settings.region}　変更は「AWS 接続」で行います。</p>:<>
     <details><summary>はじめて設定する場合</summary>
       <p>① AWS 管理者が、実行する IAM ロールまたは許可セットに、モデル一覧（ListFoundationModels、ListInferenceProfiles）と対象モデルの推論権限（InvokeModel）を付与します。</p>
       <p>② EC2 ではインスタンスにロールを割り当てます。PC では AWS の設定ファイルに登録したプロファイル名を入力し、モデルを使うリージョンを指定します。</p>
@@ -70,6 +72,8 @@ function Amazon({ state, act }: DesktopProps) {
       }}>認証元を確認</button>
     </div>
     {auth && !changed && <p className="notice">{auth}</p>}
+    </>}
+    {settings.spec&&<button disabled={disabled} onClick={refresh}>モデル一覧を更新</button>}
     <div className="setting-line"><div><b>クロスリージョン推論</b><small>複数リージョンに入力を送信できるモデルを許可します。</small></div>
       <Switch label="クロスリージョン推論" active={settings.cross} disabled={disabled} onClick={() => act('settings', {cross: !settings.cross})}/></div>
     <div className="row wrap"><h3>自動選定の候補 ・ {settings.allowed.length} 件</h3><span className="spacer"/>
@@ -205,7 +209,7 @@ function Appearance({state,act}: DesktopProps) {
 
 const pages = [
   { title: '表示', icon: PanelsTopLeft, view: Appearance },
-  { title: 'モデル', icon: Cpu, view: Amazon }, { title: 'Web 検索', icon: Globe2, view: WebSearch },
+  { title: 'AWS 接続', icon: Plug, view: Aws }, { title: 'モデル', icon: Cpu, view: Amazon }, { title: 'Web 検索', icon: Globe2, view: WebSearch },
   { title: 'MCP', icon: Plug, view: Servers }, { title: 'データ', icon: Database, view: LocalSettings },
 ]
 

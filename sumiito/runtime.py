@@ -7,7 +7,7 @@ import re
 import threading
 import time
 
-from . import agents, bedrock, tools
+from . import agents, bedrock, connections, tools
 from .store import (
     HOST,
     configure,
@@ -49,6 +49,8 @@ class Stopped(RuntimeError):
 
 
 def endpoint(config):
+    if config.get("spec"):
+        return dump(config["spec"])
     return dump([config["profile"], config["region"]])
 
 
@@ -84,6 +86,10 @@ class Run:
         self.finished = threading.Event()
         self._stop = threading.Event()
         self.deadline = time.monotonic() + 600
+        self.auth = app.aws.auth
+        self.verified = None
+        self.sent = False
+        self.held = False
         self.model = None
         self.reason = ""
         self.usage = {}
@@ -100,9 +106,14 @@ class Run:
             recover(db, self.tid)
             if one(db, "SELECT id FROM runs WHERE thread=? AND ended IS NULL", self.tid):
                 raise ValueError("このスレッドでは既に処理が進行中です。")
-            self.config = settings(db)
+            self.config = connections.effective(db, self.thread)
+            self.config.update(_signing=self.signing, _sent=self.mark_sent)
             self.definition = app.definitions(db)[self.thread["agent"]]
-            self.history = [m for m in messages(db, self.tid) if m["id"] > self.thread["context_after"]]
+            self.history = [
+                m
+                for m in messages(db, self.tid)
+                if m["id"] > self.thread["context_after"] and not m.get("held")
+            ]
             db.execute(
                 """INSERT INTO runs(id,thread,session,prompt,agent,version,status,started)
                           VALUES(?,?,?,?,?,?,?,?)""",
@@ -142,11 +153,12 @@ class Run:
             raise Stopped("実行時間の上限（10 分）に達しました。")
         with self.store.connect(False) as db:
             row = one(db, "SELECT cancelled FROM runs WHERE id=? AND ended IS NULL", self.rid)
-            live = settings(db)
+            live = connections.effective(db, current(db, self.tid)) if row else {}
         if not row or row["cancelled"]:
             raise Stopped("停止または削除されました。適用済みの操作は取り消されません。")
         if self.action != "discover" and any(
-            self.config[key] != live[key] for key in ("profile", "region", "allowed", "cross", "servers")
+            self.config.get(key) != live.get(key)
+            for key in ("connection", "revision", "profile", "region", "allowed", "cross", "servers")
         ):
             raise Stopped("送信先または利用設定が変更されました。新しい設定を確認してください。")
         if self.action == "discover" and not getattr(self, "discovered", False):
@@ -293,7 +305,7 @@ class Run:
             rows = many(
                 db,
                 """SELECT e.kind,e.detail FROM events e JOIN runs r ON e.run=r.id
-                            WHERE e.thread=? AND e.run<>? AND e.kind IN ('output','run') AND r.ended IS NOT NULL
+                            WHERE e.thread=? AND e.run<>? AND e.kind IN ('output','run') AND r.ended IS NOT NULL AND r.held=0
                             AND e.status<>'running' AND EXISTS (SELECT 1 FROM messages m
                             WHERE m.run=r.id AND m.id>?) ORDER BY e.id DESC LIMIT 6""",
                 self.tid,
@@ -312,6 +324,43 @@ class Run:
             if key in usage:
                 self.usage[key] = self.usage.get(key, 0) + usage[key]
         self.event("usage", "success", dump(usage) if usage else "未取得")
+
+    def mark_sent(self):
+        self.sent = True
+
+    def signing(self):
+        """Verify the actual signer on each Converse turn and pin it across all tool rounds."""
+        self.check()
+        try:
+            signer = self.auth.resolve(connections.route(self.config))
+            signature = signer.signature()
+            if self.verified and self.verified != signature:
+                raise ValueError("実行中に AWS の認証主体が変更されました。送信を中止しました。")
+            if not self.verified:
+                previous = self.thread["destination"]
+                registered = self.config.get("registered_identity")
+                if previous != signature and (previous or self.history or registered != signature):
+                    detail = "AWS の送信先を確認してください。\n"
+                    if previous:
+                        import json
+
+                        _, old, old_region = json.loads(previous)
+                        detail += f"以前の送信先 {old['principal']}　{old_region}\n"
+                    detail += f"認証元 {signer.source['principal']}\n送信先 {signer.target['principal']}　{signer.region}\n"
+                    detail += "このスレッドの送信可能な履歴と今回の入力をこの権限で Bedrock に送ります。"
+                    if not self.approve("destination", detail):
+                        raise PermissionError(
+                            "送信先の変更を拒否しました。Bedrock には送信していません。"
+                        )
+                self.check()
+                with self.store.connect() as db:
+                    db.execute("UPDATE threads SET destination=? WHERE id=?", (signature, self.tid))
+                self.verified = signature
+            self.check()
+            return signer.session
+        except ValueError as exc:
+            self.held = not self.sent and not self.calls
+            raise ValueError(str(exc) + "　実行状況を確認してください。自動再送はしません。") from None
 
     def llm(self, text):
         self.check()
@@ -371,6 +420,11 @@ class Run:
         self.used_llm = False
         self.recent = self.context()
         if any(n["type"] == "llm" for n in self.definition["nodes"]):
+            if thread["pending"] or config.get("unavailable"):
+                self.held = True
+                raise ValueError(
+                    "AWS 接続が未登録、解除済み、または切替保留中です。AWS 接続で再選択してください。"
+                )
             if thread["model"] != "auto" and thread["endpoint"] != endpoint(config):
                 raise ValueError(
                     "固定時の AWS プロファイルまたはリージョンと異なります。設定を戻すかモデルを再選択してください。"
@@ -385,6 +439,10 @@ class Run:
             )
             with self.store.connect() as db:
                 db.execute("UPDATE runs SET model=? WHERE id=?", (self.model["id"], self.rid))
+                db.execute(
+                    "UPDATE threads SET first_model=COALESCE(first_model,?) WHERE id=?",
+                    (self.model["id"], self.tid),
+                )
             self.event("model", "success", f"{self.model['id']}　{config['region']}　{self.reason}")
         self.event("agent", "running", f"{self.definition['id']} v{self.definition['version']}")
         answer = agents.run(
@@ -437,6 +495,9 @@ class Run:
             with self.store.connect() as db:
                 if not one(db, "SELECT id FROM runs WHERE id=? AND ended IS NULL", self.rid):
                     return
+                if self.held:
+                    db.execute("UPDATE runs SET held=1 WHERE id=?", (self.rid,))
+                    self.output += "\n認証・接続を確認後、入力を戻して再送できます（CLI は /retry）。"
                 role = "assistant" if self.action == "send" and status == "success" else "system"
                 message(
                     db,

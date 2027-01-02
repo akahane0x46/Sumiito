@@ -19,7 +19,7 @@ NOTICE = re.compile(r"^(?:licen[cs]e|copying|notice|authors)(?:[._-]|$)", re.IGN
 
 def _python_distributions(root: Path, desktop: bool):
     config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    queue = [*config["dependencies"], "pyinstaller"]
+    queue = [*config["dependencies"], "pyinstaller", "awscrt"]
     if desktop:
         queue += config["optional-dependencies"]["gui"]
         if sys.platform == "linux":

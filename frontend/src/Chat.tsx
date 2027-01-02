@@ -13,7 +13,7 @@ const labels: Record<string, string> = {
   running:'実行中', success:'完了', waiting:'確認待ち', approved:'許可', denied:'拒否', stopped:'停止',
   failed:'失敗', unknown:'結果不明', open:'利用中', closed:'終了', run:'依頼', model:'モデル', usage:'使用量',
   block:'ブロック', tool:'ツール', command:'コマンド', agent:'エージェント', output:'出力', approval:'操作の確認',
-  read:'ファイルの参照', edit:'変更の適用', bedrock:'Bedrock への送信', save_output:'出力の保存',
+  destination:'AWS の認証主体と履歴の送信先', read:'ファイルの参照', edit:'変更の適用', bedrock:'Bedrock への送信', save_output:'出力の保存',
   mcp_start:'MCP サーバーの起動', mcp_call:'MCP ツールの使用', web_search:'Web 検索', fetch_page:'ページの取得', confirm:'確認'
 }
 const display = (value: string) => labels[value] || value
@@ -79,6 +79,7 @@ function Logs({ state, jump, focus }: { state: Snapshot; jump: (run: string) => 
           <dl>{[
             ['実行先', session.host + ' ・ Sumiito ' + session.version],
             ['フォルダ', session.project || '未指定'],
+            ['AWS 接続',session.connection==='__legacy__'?'従来の設定':session.connection],
             ['開始時の設定', session.agent + ' ・ ' + session.model],
             ['セッション', session.id],
             ['終了', session.closed ? formatTime(session.closed, true) : session.status],
@@ -210,7 +211,7 @@ export function Chat({ state, act }: DesktopProps) {
   return <div className="desktop" style={{backgroundColor:'rgba(255,254,250,'+(1-settings.transparency/100)+')'}}>
     <header className="strip">
       <span className="pywebview-drag-region grip" title="ドラッグして移動"><Mark size={21}/></span>
-      <button className="thread-name" aria-label="スレッド一覧" title={thread?.title} onClick={()=>setPanel('threads')}>
+      <button className="thread-name" aria-label="スレッド一覧" title="スレッド一覧・過去の会話" onClick={()=>setPanel('threads')}>
         <span>{!thread || thread.title==='新しいスレッド' ? 'Sumiito' : thread.title}</span><ChevronDown/>
       </button>
       <span className="spacer pywebview-drag-region"/>
@@ -227,6 +228,7 @@ export function Chat({ state, act }: DesktopProps) {
         {state.messages.map(m=><MessageView key={m.id} item={m}/>)}
       </div>}
       {state.busy && <small role="status" className="progress row"><LoaderCircle className="spin" size={13}/>{state.status}</small>}
+      {state.held && !state.busy && <button className="text-btn" onClick={()=>{setDraft(state.held!.prompt);editor.current?.focus()}}>未送信の入力を戻す</button>}
       <div className="notepad">
         <textarea ref={editor} aria-label="メッセージ" placeholder="相談したいことを入力…" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2}/>
         {state.busy ? <IconButton className="halt" label="停止" onClick={()=>act('stop')} icon={Square}/> :
@@ -246,6 +248,7 @@ export function Chat({ state, act }: DesktopProps) {
       <div className="dialog-body menu-list">
         <small>{state.host} ・ {thread?.project || '作業フォルダ未指定'}</small>
         <button onClick={()=>setPanel('settings')}><Settings2/>設定</button>
+        <button onClick={()=>setPanel('threads')}><MessageCircle/>履歴一覧</button>
         <button onClick={()=>{close();void act('editor')}}><Boxes/>エージェント編集</button>
         <button onClick={()=>act('settings',{topmost:!settings.topmost})}>{settings.topmost?<PinOff/>:<Pin/>}{settings.topmost?'最前面を解除':'最前面に固定'}</button>
         {thread && <>
@@ -258,10 +261,10 @@ export function Chat({ state, act }: DesktopProps) {
     {panel === 'threads' && <Dialog title="スレッド" close={close}>
       <div className="dialog-body stack">
         <label className="filter"><Search/><input type="search" aria-label="スレッド名を検索" placeholder="スレッドを検索" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <nav className="menu-list">
+        <nav className="menu-list history-list">
           {visibleThreads.map(t=><button key={t.id} aria-current={thread?.id===t.id?'page':undefined}
-            title={t.title} disabled={locked && thread?.id!==t.id} onClick={()=>switchThread(t.id)}>
-            <MessageCircle/><span>{t.title}</span><time>{formatTime(t.updated,true)}</time></button>)}
+            title={t.title+'　初回 '+(t.first_model||'未選択')+'　現在 '+t.model} disabled={locked && thread?.id!==t.id} onClick={()=>switchThread(t.id)}>
+            <MessageCircle/><span className="history-label">{t.title}<small>{t.connection==='__legacy__'?'標準':t.connection==='__offline__'?'未接続':t.connection} ・ 初回 {t.first_model || '未選択'} ・ 現在 {t.model==='auto'?'自動':t.model}</small></span><time>{formatTime(t.updated,true)}</time></button>)}
           {!visibleThreads.length && <p className="muted">スレッドはありません。</p>}
         </nav>
       </div>

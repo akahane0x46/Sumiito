@@ -276,3 +276,21 @@ dialog::backdrop { background:#142b253d }
 .workspace input { width:100% }
 .workspace span { font-size:12px; align-self:center }
 .workspace .icon-btn { flex-shrink:0 }
+.aws .model-list { max-height:260px; overflow:auto }
+.aws input,.aws select,.aws code { min-width:0; max-width:100%; overflow-wrap:anywhere }
+.aws .pre,.aws p,.aws small,.history-label small { overflow-wrap:anywhere; font-size:12px; line-height:1.65 }
+.aws .pre { padding:9px; border-left:2px solid var(--teal); background:var(--paper) }
+.aws .server { gap:4px }
+.menu-list.history-list > button { height:auto; min-height:52px; padding:8px 10px; align-items:flex-start }
+.history-list svg { margin-top:2px; flex:none }
+.history-list time { line-height:20px }
+.history-label { flex:1; min-width:0; text-align:left; line-height:20px }
+.menu-list .history-label small { display:block; margin:1px 0 0; font-size:11px; white-space:normal }
+.previous b,.previous svg { flex:none }
+.previous span { min-width:0; flex:1; text-align:left }
+.settings-tabs { overflow-x:auto }
+.settings-tabs button { flex-shrink:0 }
+@media (max-width:560px) {
+  .settings-tabs { padding:0 6px; gap:1px }
+  .settings-tabs button { padding:2px; font-size:11px }
+}

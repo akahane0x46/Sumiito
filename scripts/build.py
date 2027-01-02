@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from botocore.utils import JSONFileCache, LoginTokenLoader
 from notices import notices
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +20,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def smoke_test(executable: Path) -> None:
     with tempfile.TemporaryDirectory() as work:
-        env = {**os.environ, "SUMIITO_HOME": work, "AWS_EC2_METADATA_DISABLED": "true", "PYTHONPATH": ""}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
+        env.update(
+            SUMIITO_HOME=work,
+            AWS_CONFIG_FILE=str(Path(work) / "config"),
+            AWS_SHARED_CREDENTIALS_FILE=str(Path(work) / "empty"),
+            AWS_LOGIN_CACHE_DIRECTORY=str(Path(work) / "login"),
+            AWS_EC2_METADATA_DISABLED="true",
+            PYTHONPATH="",
+        )
 
         def run(args, text):
             result = subprocess.run(
@@ -42,6 +51,29 @@ def smoke_test(executable: Path) -> None:
         reply = json.loads(run(["mcp-serve", "coding"], request + "\n"))
         if "python_symbols" not in {tool["name"] for tool in reply["result"]["tools"]}:
             raise RuntimeError("Bundled MCP server failed.")
+        # Exercise the packaged SDK and its native CRT dependency without a live login or AWS call.
+        session = "arn:aws:iam::000000000000:user/test"
+        Path(env["AWS_CONFIG_FILE"]).write_text(
+            f"[profile fixture]\nregion = ap-northeast-1\nlogin_session = {session}\n", encoding="utf-8"
+        )
+        LoginTokenLoader(JSONFileCache(env["AWS_LOGIN_CACHE_DIRECTORY"])).save_token(
+            session,
+            dict(
+                accessToken=dict(
+                    accessKeyId="fixture-only",
+                    secretAccessKey="fixture-only",
+                    sessionToken="fixture-only",
+                    accountId="000000000000",
+                    expiresAt="2099-01-01T00:00:00Z",
+                ),
+                refreshToken="unused",
+                clientId="unused",
+                dpopKey="unused",
+            ),
+        )
+        status = run(["auth", "--profile", "fixture"], "")
+        if "login" not in status or "自動更新に対応" not in status or "fixture-only" in status:
+            raise RuntimeError("Bundled AWS browser login provider failed.")
 
 
 def build(variant: str, single: bool = False) -> Path:
@@ -75,6 +107,10 @@ def build(variant: str, single: bool = False) -> Path:
         f"{ROOT / 'sumiito/definitions'}:sumiito/definitions",
         "--collect-data",
         "jsonschema_specifications",
+        "--copy-metadata",
+        "keyring",
+        "--hidden-import",
+        "awscrt.crypto",
         "--exclude-module",
         "pytest",
         "--exclude-module",

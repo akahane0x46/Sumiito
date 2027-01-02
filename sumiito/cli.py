@@ -15,6 +15,7 @@ HELP = """
 /threads   /new [フォルダ]   /open ID   /delete ID   /history   /logs [last|起動ID]
 /project フォルダ|-   /folders   /add フォルダ   /remove 番号   /report 保存先|-
 /agents   /agent ID   /run ID [入力]   /stop   /revoke
+/aws setup　/aws help　/aws list　/aws status　/aws use 接続名　/aws login　/retry
 /aws リージョン [プロファイル]   /auth   /models [refresh]   /allow ID ...   /model ID|auto
 /cross on|off   /web on|off|test   /tools   /tool 名前 on|off   /logdir フォルダ|-
 /mcp   /mcp set ID ["プログラム","引数"]   /mcp on|off|discover|delete ID
@@ -57,6 +58,7 @@ def show_logs(state, target):
         session["project"] or "フォルダ未指定",
         session["agent"],
         session["model"],
+        session.get("connection", ""),
     )
     print(session["summary"] or "閲覧のみ")
     for ev in state["events"]:
@@ -74,11 +76,14 @@ def banner(state):
         print(f"追加フォルダ {number}　{path}")
     if t["report_dir"]:
         print("調査レポートの保存先", t["report_dir"])
+    print("AWS 接続", t["connection"], "初回モデル", t["first_model"] or "未選択")
+    if t["pending"]:
+        print("切替保留中。/aws use で接続を再選択してください。")
     print(f"エージェント {t['agent']}　モデル {t['model']}　過去の操作許可なし")
     if state["busy"]:
         print("ほかの画面で実行中です。閲覧または /stop が可能です。")
     if not state["settings"]["models"]:
-        print("AWS 設定は /aws リージョン [プロファイル] → /models refresh → /allow モデルID")
+        print("AWS 接続を始めるには /aws setup　設定済みなら /models refresh → /allow モデルID")
     if t["web"] and not state["searchReady"]:
         print("Web 未検索。Brave Search は BRAVE_SEARCH_API_KEY を設定してから /web test で確認。")
     print(f"実行記録 {state['logDir']}")
@@ -181,7 +186,17 @@ class Terminal:
             print(HELP)
         elif action == "/threads":
             for row in state["threads"]:
-                print(row["id"], row["title"], row["updated"], row["agent"])
+                print(
+                    row["id"],
+                    row["title"],
+                    row["updated"],
+                    row["agent"],
+                    row["connection"],
+                    "初回",
+                    row["first_model"] or "未選択",
+                    "現在",
+                    row["model"],
+                )
         elif action in {"/new", "/open"}:
             if action == "/new":
                 dispatch("new", {"project": arg or None})
@@ -215,8 +230,16 @@ class Terminal:
         elif action == "/auth":
             print(dispatch("auth"))
         elif action == "/aws":
-            dispatch("settings", {"region": key, "profile": rest.strip()})
-            print("AWS 設定を保存しました。/models refresh で一覧を取得できます。")
+            from . import aws_cli
+
+            aws_cli.dispatch(self, arg, state)
+        elif action == "/retry":
+            if not state["held"]:
+                raise ValueError("自動再試行は行いません。再開できる未送信の入力がありません。")
+            print(state["held"]["prompt"])
+            if self.read("未送信の依頼を再開しますか [yes/拒否] ").strip() == "yes":
+                dispatch("send", {"text": state["held"]["prompt"]})
+                self.wait()
         elif action == "/models":
             if arg == "refresh":
                 dispatch("models")

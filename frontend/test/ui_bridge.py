@@ -4,16 +4,51 @@ import json
 import os
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import sumiito.app
+from sumiito import bedrock
 from sumiito.app import App
+from sumiito.aws_auth import Verified
 from sumiito.desktop import Bridge, Desktop
 from sumiito.store import Store
+
+
+def verify(spec, **kw):
+    source = dict(
+        principal="arn:aws:iam::001234567890:user/example", account="001234567890", uid="demo", role=""
+    )
+    return Verified(object(), source, source, spec["region"], dict(refreshable=True, provider="sso"))
+
+
+def catalog(config):
+    return [
+        dict(
+            id="example.model-a",
+            name="Model A",
+            provider="Sample",
+            status="推論未確認",
+            regions=[config["region"]],
+            region=config["region"],
+            profile=config["profile"],
+            tools=True,
+            chat=True,
+            context=100000,
+            available=None,
+            cross=False,
+            kind="foundation",
+            arn="arn:aws:bedrock:ap-northeast-1::foundation-model/example.model-a",
+        )
+    ]
+
 
 with TemporaryDirectory() as temp:
     sumiito.app.HOST = "workstation"
     os.environ.pop("BRAVE_SEARCH_API_KEY", None)
     app = App("GUI", Store(temp))
+    app.aws.auth.resolve = verify
+    bedrock.discover = catalog
+    patch("sumiito.aws_auth.source_options", return_value=["demo"]).start()
     app.dispatch("settings", {"log_dir": temp})
     app.start()
     app.dispatch(

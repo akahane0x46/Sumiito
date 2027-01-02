@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type Thread = {
+  connection:string; pending:string|null; first_model:string|null
   id: string; title: string; project: string | null; folders: string[]; report_dir: string | null; agent: string; model: string
   web: boolean; tools: string[]; updated: string
 }
@@ -10,7 +11,7 @@ export type Message = {
   sources?: { title: string; url: string; at: string }[]
 }
 export type Session = {
-  id: string; ui: string; host: string; version: string; opened: string; closed: string | null
+  connection:string; id: string; ui: string; host: string; version: string; opened: string; closed: string | null
   project: string | null; agent: string; model: string; summary: string; status: string
 }
 export type LogEvent = { id: string; session: string; run: string; kind: string; status: string; detail: unknown; at: string }
@@ -20,7 +21,12 @@ export type Model = {
 }
 export type Tool = { name: string; description: string; inputSchema: object }
 export type Server = { command: string; args: string[]; enabled: boolean; tools: Tool[] }
+export type AwsSpec = {
+  name:string; profile:string; region:string; account_name:string; account_id:string; role:string
+  mode:'direct'|'assume'|'sso'; start_url?:string; sso_region?:string; origin?:string
+}
 export type Settings = {
+  connection:string; unavailable?:boolean; spec?:AwsSpec
   profile: string; region: string; allowed: string[]; cross: boolean; models: Model[]
   servers: Record<string, Server>; log_dir: string; topmost: boolean
   widget_size: number; chat_width: number; chat_height: number; transparency: number
@@ -32,6 +38,7 @@ export type Definition = {
   nodes: Block[]; edges: { source: string; target: string; branch?: 'yes' | 'no' }[]
 }
 export type Snapshot = {
+  connections:AwsSpec[]; held?:{id:string;prompt:string}
   host: string; version: string; threads: Thread[]; thread: Thread | null; session: string
   messages: Message[]; logs: Session[]; last: Session | null; events: LogEvent[]
   agents: Definition[]; tools: Record<string, Tool>; settings: Settings

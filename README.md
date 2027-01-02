@@ -1,12 +1,10 @@
-# Sumiito（すみいと）
+# Sumiito
 
-[日本語](README.ja.md) · [Build guide](docs/build.md) · [MIT](LICENSE)
+[Japanese guide](README.ja.md) · [Build guide](docs/build.md) · [MIT](LICENSE)
 
 Start a conversation in the corner of your desktop and continue it in a terminal. Sumiito shares local threads, execution history and reusable agent workflows between a React desktop interface and a plain UTF-8 Python CLI. Inference uses Amazon Bedrock.
 
-画面右下の小さなアイコンから相談を始め、同じPCのターミナルで続きを進められます。Web検索は任意です。[日本語の使い方](README.ja.md)
-
-![Sumiito corner icon](docs/images/widget.png)　![Compact desktop input](docs/images/chat.png)
+![Sumiito corner icon](docs/images/widget.png)
 
 ## Download
 
@@ -24,18 +22,23 @@ Get the standalone binaries and SHA-256 checksums on [GitHub Releases](https://g
 
 The binaries include Python and the required packages. The desktop binary also includes the web interface. Use the `licenses` argument to print bundled notices. For other platforms use the source instructions below.
 
-## First conversation
+## Set up Amazon Bedrock
 
-1. On Windows, open the corner icon, then **モデル設定**. With an EC2 instance role or ECS task role, leave the AWS profile empty. On a different VM, see [credential setup](docs/aws.md). You do not need to deploy an application to AWS.
-2. Set the region, refresh the model catalog, and opt in to automatic candidates or pin a model. Bedrock inference can incur charges. An unconfigured search provider does not block chat.
-3. Enter a message and press Ctrl+Enter or click the arrow. The input expands upward for replies. Escape or the minus button folds it back to the corner. **… → 設定 → 表示** controls size and transparency. **… → アプリを終了** exits.
-4. In the terminal use `/threads`, `/open ID`, then `/logs last`. On the same host, OS account and data directory, the CLI sees the messages and runs from the desktop. Approvals are never restored. VMs have independent storage.
+Open the corner icon, then choose the AWS connection tab in Settings. In the terminal, enter `/aws setup`. The interface is in Japanese. The three choices, in order, are to use existing AWS settings, get guided setup, or prepare a request for your administrator.
 
-To start the widget at sign-in, enable **… → 設定 → 表示 → ログイン時に自動起動**. This per-user switch is off by default. Keep the executable at a stable path. Turn the switch off before moving the executable, then enable it from the new location.
+1. Select an existing AWS profile or leave the profile empty for the AWS SDK credential chain, including EC2 instance roles. Choose direct access, a specific IAM role, or an assigned IAM Identity Center role. The built-in device login works from a headless VM without the AWS CLI. For personal browser sign-in, use [AWS CLI v2.32.0 or later](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) to run `aws login --profile sumiito` outside the app, then enter `sumiito` as the profile. Add `--remote` on a VM.
+2. Check the source identity, target account, role and Bedrock region. Confirm to fetch the catalog. Select one or more chat models and review their destination regions. Cross-region inference is off by default. The wizard can generate a permission request and repeat the checks after an administrator grants access. It never changes IAM, subscribes to a model or runs a test inference.
+3. Save the connection for the current thread. Send a message with Ctrl+Enter or the arrow. Inference can incur charges. You can use Bedrock without a web search provider or additional AWS servers. See the [step-by-step AWS guide in Japanese](docs/aws.md) for IAM examples and troubleshooting.
+
+## Resume a conversation
+
+Click the thread title at the top left or open the history list in the overflow menu. Each entry shows the original and current model information. Opening a thread restores its messages, current model selection, AWS connection, agent and work folders. The clock shows recent activity. In the terminal, use `/threads`, `/open ID`, `/history` and `/logs last`. The desktop and CLI share storage on the same host, OS account and data directory. VMs have separate storage. Approvals are single-use.
+
+Escape or the minus button folds the input back to the corner. In the display tab of Settings, adjust size and transparency or enable startup at sign-in. Startup is off by default. Turn it off before moving the executable, then enable it from its new location. Use the overflow menu to quit.
 
 ## Investigate an existing checkout
 
-Open the folder button in the compact input. Select a local checkout, optionally add related repositories with **作業フォルダを追加**, and choose an existing folder under **調査レポートの保存先**. Each thread remembers its own folders. For example, ask “Trace the settings reset through repositories 1 and 2. Save the findings and file and line references in report.md. Leave source files unchanged.” Review the proposed diff before saving. The report tool writes only a single Markdown or text file in the chosen destination.
+Open the folder button in the compact input. Select a local checkout, optionally add related repositories, and select an existing folder for reports. Each thread remembers its own folders. For example, ask “Trace the settings reset through repositories 1 and 2. Save the findings and file and line references in report.md. Leave source files unchanged.” Review the proposed diff before saving. The report tool writes only a single Markdown or text file in the chosen destination.
 
 ```sh
 ./sumiito-cli-linux-x86_64 cli --project ./app --add-folder ./library --report-dir ./reports
@@ -46,29 +49,27 @@ Use `/folders`, `/add PATH`, `/remove 2` or `/report PATH` inside a session. The
 ## Working from a terminal
 
 ```text
-/auth
-/aws ap-northeast-1
-/models refresh
-/allow MODEL_ID
+/aws setup
+/aws list
+/aws use dev
+/aws status
 /agent research
 /web off
 ```
 
-Replace `MODEL_ID` with an ID in the catalog. To use a named credential profile, append its name to the `/aws` command before refreshing. Use `/model MODEL_ID` to pin a thread, or `/model auto` to choose locally for each request. `/help` lists available commands.
+Replace `dev` with a saved connection name. To make it the default for new threads, set `SUMIITO_AWS_CONNECTION=dev` in the private application data directory’s `.env` file. A failed switch pauses sending. After reauthentication, select the connection again and use `/retry` for a held, unsent request. Use `/model MODEL_ID` to pin a thread, or `/model auto` to choose locally for each request. `/help` lists available commands.
 
 - **Research** can compare supplied information and work with approved sources. Optional Brave Search reads `BRAVE_SEARCH_API_KEY` from the environment. Use `/web test` for an approved connectivity check. Page retrieval accepts public HTTP(S) text and skips redirects.
 - **Coding** is selected when starting with `cli --project .`. File reading, sending excerpts, applying diffs and running commands require separate approval. Inspect the destination and arguments before typing `yes`. Commands and MCP processes run with your user privileges. Use a dedicated VM for isolation.
-- **Workflows** combine input, instructions, LLM, tools, search, file reads, conditions, confirmation, edits, commands and output. Duplicate a standard graph in **… → エージェント編集**. Use `/validate file.json`, `/import file.json`, `/dry ID text` and `/run ID text`. The bundled local MCP servers compare notes, extract links, inspect Python symbols and summarize test failures from supplied text.
+- **Workflows** combine input, instructions, LLM, tools, search, file reads, conditions, confirmation, edits, commands and output. Duplicate a standard graph in the agent editor. Use `/validate file.json`, `/import file.json`, `/dry ID text` and `/run ID text`. The bundled local MCP servers compare notes, extract links, inspect Python symbols and summarize test failures from supplied text.
 
-Both built-ins can inspect tool results and request further evidence. A conditional branch recognizes `[[再調査]]` at the start of a reply and carries findings into up to two additional passes. Custom workflows can route a condition to a repeat block. Connect **戻る** to the first step to repeat and **終了** to the fallback. Use `{{iteration}}` in MCP arguments for the pass number, starting at 1. Each repeat block permits 1–10 returns. A request is limited to 16 tool calls, 200 blocks and 10 minutes. Approvals are single-use. More model calls can increase charges.
+Both built-ins can inspect tool results and request further evidence. A conditional branch checks for a request for further research at the start of a reply and carries findings into up to two additional passes. Custom workflows can route a condition to a repeat block. Connect the return port to the first step to repeat and the exit port to the fallback. Use `{{iteration}}` in MCP arguments for the pass number, starting at 1. Each repeat block permits 1–10 returns. A request is limited to 16 tool calls, 200 blocks and 10 minutes. Approvals are single-use. More model calls can increase charges.
 
 Try the [offline MCP example](examples/find-links.json) with a project containing `note-1.md` and `note-2.md`. Put a link only in the second file. Use `/import examples/find-links.json` followed by `/run find-links note-`. After approval, the bundled MCP server extracts links locally and stops at the first match. It never visits the URL.
 
-![Block editor](docs/images/editor.png)
-
 ## Storage and limits
 
-Close earlier versions before starting v0.2.0. The first launch upgrades the local database. Back up the data directory first if you need to roll back to v0.1.0.
+Close earlier versions before starting v0.3.0. The first launch upgrades the local database. Back up the data directory first if you need to roll back to an earlier version.
 
 The per-user SQLite store lives in the OS application data directory. Set `SUMIITO_HOME` to choose a different private local directory. Project `.sumiito/` files only contain IDs, timestamps and run states. Change the journal location with `/logdir PATH`. `/revoke` excludes previous context from subsequent sends. Local history and workflow editing work offline. Inference requires Bedrock. Review the [security notes](SECURITY.md) before using a sensitive project.
 

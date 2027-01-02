@@ -23,17 +23,19 @@ def _explain(error: Exception) -> str:
     code = type(error).__name__
     if isinstance(error, ClientError):
         code = error.response.get("Error", {}).get("Code", "ClientError")
-    if code == "NoCredentialsError":
-        message = "AWS 認証情報がありません。EC2 の IAM ロール、ECS タスクロール、または AWS プロファイルを設定してください。"
-    elif code in {"ProfileNotFound", "ConfigParseError", "InvalidConfigError"}:
-        message = "AWS プロファイルの設定を確認してください。"
-    elif code in {
-        "ExpiredTokenException",
+    if code in {
         "ExpiredToken",
+        "ExpiredTokenException",
         "UnauthorizedSSOTokenError",
         "TokenRetrievalError",
     }:
-        message = "AWS の認証期限が切れました。再ログインしてください。"
+        message = (
+            "AWS の認証期限が切れました。再認証後に実行記録を確認してください。自動再実行はしません。"
+        )
+    elif code == "NoCredentialsError":
+        message = "AWS 認証情報がありません。EC2 の IAM ロール、ECS タスクロール、または AWS プロファイルを設定してください。"
+    elif code in {"ProfileNotFound", "ConfigParseError", "InvalidConfigError"}:
+        message = "AWS プロファイルの設定を確認してください。"
     elif re.search("Credential|AuthFailure|SecurityToken|UnrecognizedClient|Signature|SSOToken", code):
         message = "AWS の認証情報を確認してください。"
     elif re.search("AccessDenied|Unauthorized|NotAuthorized", code):
@@ -95,6 +97,10 @@ def auth_status(settings: dict) -> str:
 
 
 def _client(settings: dict, service: str):
+    if "_signing" in settings:
+        from .aws_auth import client
+
+        return client(settings["_signing"](), service)
     with _session_lock:
         session = _session(settings.get("profile", ""), settings["region"])
         return session.client(
@@ -157,16 +163,22 @@ def _entry(settings: dict, info: dict, profile: bool) -> dict:
         "available": None if active else False,
         "status": status,
         "kind": "profile" if profile else "foundation",
+        "arn": info.get("inferenceProfileArn" if profile else "modelArn", ""),
+        "targets": arns if profile else [],
     }
 
 
 def _availability(client, entry: dict) -> None:
     state = client.get_foundation_model_availability(modelId=entry["id"])
     checks = (
-        ("認可", state.get("authorizationStatus"), "AUTHORIZED"),
-        ("利用権", state.get("entitlementAvailability"), "AVAILABLE"),
-        ("リージョン", state.get("regionAvailability"), "AVAILABLE"),
-        ("契約", state.get("agreementAvailability", {}).get("status"), "AVAILABLE"),
+        ("認可を確認", state.get("authorizationStatus"), "AUTHORIZED"),
+        ("利用権・提供元の初回手続きを確認", state.get("entitlementAvailability"), "AVAILABLE"),
+        ("リージョンの対応を確認", state.get("regionAvailability"), "AVAILABLE"),
+        (
+            "契約・提供元の初回手続きを確認",
+            state.get("agreementAvailability", {}).get("status"),
+            "AVAILABLE",
+        ),
     )
     failures = [f"{key} {value}" for key, value, ok in checks if value and value != ok]
     if failures:
@@ -217,6 +229,8 @@ def discover(settings: dict) -> list[dict]:
                 or error.response["Error"]["Code"] != "ValidationException"
             ):
                 break
+    if "_warnings" in settings:
+        settings["_warnings"].extend(warnings)
     if warnings:
         if not entries:
             raise RuntimeError(" / ".join(warnings))
@@ -325,7 +339,6 @@ def converse(
     check: Callable[[], None],
     usage: Callable[[dict], None],
 ) -> str:
-    client = _interruptible(lambda: _client(settings, "bedrock-runtime"), check)
     history = list(messages)
     params = {"modelId": model["id"], "system": [{"text": system}]}
     enabled = specs if model.get("tools") else {}
@@ -333,6 +346,10 @@ def converse(
         params["toolConfig"] = {"tools": [{"toolSpec": spec} for spec in enabled.values()]}
     seen = set()
     while True:
+        client = _interruptible(lambda: _client(settings, "bedrock-runtime"), check)
+        check()
+        if "_sent" in settings:
+            settings["_sent"]()
         response = _interruptible(lambda: client.converse(messages=list(history), **params), check)
         usage(response.get("usage") or {})
         message = response.get("output", {}).get("message", {})

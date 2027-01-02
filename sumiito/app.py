@@ -9,7 +9,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import __version__, agents, bedrock, bundled, tools
+from . import __version__, agents, aws_auth, bedrock, bundled, connections, tools
 from .runtime import Run, endpoint
 from .store import (
     HOST,
@@ -73,6 +73,7 @@ class App:
         self.ui, self.launched = ui, now()
         self.tid = self.sid = self.run = None
         self.lock = threading.RLock()
+        self.aws = connections.Connections(self)
         with self.store.connect() as db:
             if not one(db, "SELECT key FROM settings WHERE key='servers'"):
                 configure(db, servers=bundled_servers())
@@ -103,7 +104,6 @@ class App:
 
     def state(self):
         with self.store.connect(False) as db:
-            config = settings(db)
             threads = many(db, "SELECT * FROM threads ORDER BY updated DESC,rowid DESC")
             for t in threads:
                 t.update(
@@ -113,6 +113,7 @@ class App:
                 self.tid = self.sid = None
             tid = self.tid
             thread = current(db, tid) if tid else None
+            config = connections.effective(db, thread)
             logs = many(db, "SELECT * FROM sessions WHERE thread=? ORDER BY opened,rowid", tid)
             last = one(
                 db,
@@ -130,6 +131,13 @@ class App:
                 host=HOST,
                 version=__version__,
                 threads=threads,
+                connections=connections.names(db),
+                held=one(
+                    db,
+                    "SELECT id,prompt FROM runs WHERE thread=? AND held=1 AND id=(SELECT id FROM runs WHERE thread=? ORDER BY rowid DESC LIMIT 1)",
+                    tid,
+                    tid,
+                ),
                 thread=thread,
                 session=self.sid,
                 logs=logs,
@@ -152,7 +160,7 @@ class App:
         thread = current(db, self.tid)
         if one(db, "SELECT id FROM runs WHERE thread=? AND ended IS NULL", self.tid):
             raise ValueError("実行中は設定を切り替えられません。")
-        config = settings(db)
+        config = connections.effective(db, thread)
         if args.get("project") and not thread["project"] and thread["agent"] == "research":
             args.setdefault("agent", "coding")
         if "agent" in args:
@@ -195,18 +203,21 @@ class App:
             model = args["model"]
             if model != "auto" and model not in {m["id"] for m in config["models"]}:
                 raise ValueError("先にモデル一覧を更新し、その中から選んでください。")
+            if model != "auto":
+                bedrock.select(config, model, "", False, 0)
+                thread["first_model"] = thread["first_model"] or model
             thread.update(model=model, endpoint=None if model == "auto" else endpoint(config))
         if "title" in args:
             thread["title"] = tools.redact(args["title"].strip())[:100] or thread["title"]
         db.execute(
             """UPDATE threads SET title=:title,project=:project,agent=:agent,model=:model,web=:web,
-                      tools=:tools,folders=:folders,report_dir=:report_dir,endpoint=:endpoint,updated=:updated WHERE id=:id""",
+                      tools=:tools,first_model=:first_model,folders=:folders,report_dir=:report_dir,endpoint=:endpoint,updated=:updated WHERE id=:id""",
             thread
             | {"tools": dump(thread["tools"]), "folders": dump(thread["folders"]), "updated": now()},
         )
 
     def change_settings(self, db, args):
-        config = settings(db)
+        config = connections.effective(db, current(db, self.tid) if self.tid else None)
         ranges = {
             "transparency": (0, 100),
             "widget_size": (28, 84),
@@ -234,24 +245,50 @@ class App:
                 raise ValueError("オン・オフの値が不正です。")
         if endpoint(config) != endpoint(config | args):
             args.update(models=[], allowed=[], cross=False)
-        configure(db, **args)
+        connections.write_config(db, config, args)
 
     def dispatch(self, action, args=None):
         args = dict(args or {})
-        if action == "auth":
+        if action == "legacy":
+            with self.store.connect() as db:
+                thread = connections.idle(db, self.tid)
+                connections.bind(db, thread, aws_auth.DEFAULT)
+                self.change_settings(db, {"region": args["region"], "profile": args.get("profile", "")})
+            return
+        if action.startswith("aws_"):
+            return self.aws.handle(action, args)
+        if action in {"auth", "models"}:
+            tid = self.tid
             with self.store.connect(False) as db:
-                config = settings(db)
-            return bedrock.auth_status(config)
-        if action == "models":
-            with self.store.connect(False) as db:
-                config = settings(db)
+                thread = current(db, tid) if tid else None
+                config = connections.effective(db, thread)
+            if action == "auth":
+                if config["connection"] != aws_auth.DEFAULT:
+                    return self.aws.handle("aws_status", {})
+                return bedrock.auth_status(config)
+            if thread and thread["pending"]:
+                raise ValueError("切替保留中です。接続先を再選択してください。")
+            spec = connections.route(config)
+            if config.get("spec"):
+                verified = self.aws.auth.resolve(spec)
+                if config["registered_identity"] != verified.signature():
+                    raise ValueError("認証主体が変更されました。AWS 接続で再確認してください。")
+                config["_signing"] = lambda: verified.session
             entries = bedrock.discover(config)
             with self.store.connect() as db:
-                live = settings(db)
-                if endpoint(live) != endpoint(config):
+                live = connections.effective(db, current(db, tid) if tid else None)
+                if (
+                    tid != self.tid
+                    or endpoint(live) != endpoint(config)
+                    or live.get("revision") != config.get("revision")
+                ):
                     raise ValueError("接続設定が変わりました。再取得してください。")
-                configure(
-                    db, models=entries, allowed=[m["id"] for m in entries if m["id"] in live["allowed"]]
+                connections.write_config(
+                    db,
+                    live,
+                    dict(
+                        models=entries, allowed=[m["id"] for m in entries if m["id"] in live["allowed"]]
+                    ),
                 )
             return
         with self.lock:

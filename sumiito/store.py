@@ -132,7 +132,7 @@ def configure(db, **values):
 def messages(db, tid):
     rows = many(
         db,
-        """SELECT m.*,r.sensitive FROM messages m JOIN runs r ON m.run=r.id
+        """SELECT m.*,r.sensitive,r.held FROM messages m JOIN runs r ON m.run=r.id
                        WHERE m.thread=? ORDER BY m.id""",
         tid,
     )
@@ -243,7 +243,25 @@ class Store:
                                 (dump(enabled + ["save_report"]), tid),
                             )
                 db.execute("PRAGMA user_version=2")
-            elif version != 2:
+            if version in (0, 1, 2):
+                db.execute(
+                    "CREATE TABLE connections(name TEXT PRIMARY KEY, spec TEXT NOT NULL, identity TEXT NOT NULL, catalog TEXT NOT NULL, revision TEXT NOT NULL)"
+                )
+                db.execute(
+                    "ALTER TABLE threads ADD COLUMN connection TEXT NOT NULL DEFAULT '__legacy__'"
+                )
+                db.execute("ALTER TABLE threads ADD COLUMN destination TEXT")
+                db.execute("ALTER TABLE threads ADD COLUMN pending TEXT")
+                db.execute("ALTER TABLE threads ADD COLUMN first_model TEXT")
+                db.execute(
+                    "ALTER TABLE sessions ADD COLUMN connection TEXT NOT NULL DEFAULT '__legacy__'"
+                )
+                db.execute("ALTER TABLE runs ADD COLUMN held INTEGER NOT NULL DEFAULT 0")
+                db.execute("""UPDATE threads SET first_model=COALESCE(
+                    (SELECT model FROM runs WHERE thread=threads.id AND model IS NOT NULL ORDER BY started,rowid LIMIT 1),
+                    NULLIF(model,'auto'))""")
+                db.execute("PRAGMA user_version=3")
+            elif version != 3:
                 raise RuntimeError("このバージョンでは保存データを開けません。")
         if os.name != "nt":
             self.path.chmod(0o600)
@@ -264,10 +282,13 @@ class Store:
     def enter(self, ui, launched, tid=None, project=None, definition=None):
         with self.connect() as db:
             if tid is None:
+                from .aws_auth import default_name
+
                 tid = uid()
+                default = default_name(self.path.parent)
                 db.execute(
-                    """INSERT INTO threads(id,title,project,agent,model,web,tools,updated)
-                              VALUES(?,?,?,?,?,?,?,?)""",
+                    """INSERT INTO threads(id,title,project,agent,model,web,tools,updated,connection)
+                              VALUES(?,?,?,?,?,?,?,?,?)""",
                     (
                         tid,
                         "新しいスレッド",
@@ -277,6 +298,7 @@ class Store:
                         "web_search" in definition["tools"],
                         dump(definition["tools"]),
                         now(),
+                        default,
                     ),
                 )
             thread = current(db, tid)
@@ -284,7 +306,7 @@ class Store:
             sid = uid()
             db.execute(
                 """INSERT INTO sessions(id,thread,ui,host,version,launched,opened,
-                       project,agent,model,status,pid,birth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       project,agent,model,status,pid,birth,connection) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     sid,
                     tid,
@@ -299,6 +321,7 @@ class Store:
                     "open",
                     os.getpid(),
                     psutil.Process().create_time(),
+                    thread["connection"],
                 ),
             )
             return tid, sid
