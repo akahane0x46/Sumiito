@@ -1,84 +1,94 @@
-# Amazon Bedrock setup / Bedrock を使い始める
+# Sumiito で Amazon Bedrock を使い始める
 
-Sumiito runs locally. The only required AWS workload is Bedrock inference. There is no application deployment to ECS, Lambda, or a database service. Network access to AWS and a source of valid AWS credentials are required for inference. Browsing local history, editing definitions and dry runs work offline.
+[日本語 README](../README.ja.md) ・ [実行ファイル](https://github.com/akahane0x46/Sumiito/releases/latest) ・ [English quick start](../README.md#set-up-amazon-bedrock)
 
-Sumiito は VM 内で実行します。推論に必要な AWS サービスは Amazon Bedrock です。アプリのために ECS や Lambda をデプロイする手順はありません。推論には AWS に接続できることと、有効な認証元が必要です。Web 検索の設定は省略できます。
+**実行ファイルは PC や VM で動きます。** AWS に Sumiito 用のサーバー、データベース、ECS タスクを作る必要はありません。会話には Bedrock を使い、接続確認で AWS STS、ログイン方式に応じて対応する認証サービスに接続します。Web 検索は未設定で構いません。
 
-## 最初にどこを設定するか
+## まず使う方法を選ぶ
 
-| 場所 | 何を設定するか |
-| --- | --- |
-| AWS コンソール → Amazon Bedrock → モデルカタログ | 利用するリージョンを選び、モデルの提供条件と推論方式を確認します。コード調査には Converse のツール使用に対応するモデルを選びます。 |
-| AWS コンソール → IAM → ロール → 対象ロール → 許可を追加 | 下記のポリシー例を実際のリージョンとモデル ID に合わせて付与します。IAM Identity Center で管理する場合は対象アカウントの許可セットを管理者が変更します。 |
-| AWS コンソール → EC2 → インスタンス → 対象 VM → アクション → セキュリティ → IAM ロールを変更 | EC2 の場合に設定します。既存のロールがある場合はその用途を確認し、必要な権限を管理者が追加します。[EC2 の公式手順](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/attach-iam-role.html) |
-| 手元の PC または AWS 外の VM | その端末で動く認証元を下記から選びます。設定ファイルは Windows では `%USERPROFILE%\.aws\config`、Linux・macOS では `~/.aws/config` です。 |
-| 隅糸の小窓 → … → 設定 → モデル | リージョンとプロファイル名を保存してから認証元を確認し、モデル一覧を更新します。最後に、候補にチェックを付けるか、小窓下部でモデルを固定します。 |
+右下のアイコンを開き、初回の「モデル設定」または「… → 設定 → AWS 接続」を押します。CLI では起動後の入力欄に `/aws setup` を入力します。GUI と CLI の選択肢は同じ順番です。
 
-認証情報そのものを会話、MCP の引数、リポジトリに貼り付けないでください。自動起動を有効にする場合も、ログインした OS ユーザーの環境から認証元にアクセスできる必要があります。ロールの付与や変更は隅糸が行う操作に含まれません。
+| 手元の状況 | 選ぶ項目 | 次にすること |
+| --- | --- | --- |
+| プロファイル名が分かる、EC2 にロールがある | 1 既存の AWS 設定を使う | [既存の権限を使う](#既存の権限を使う) |
+| 会社の AWS アクセスポータルの URL がある | 1 または 2 → SSO の割当ロールを使用 | [内蔵 SSO でログイン](#内蔵-sso-でログイン) |
+| AWS アカウントを作ったところ | 2 おまかせセットアップ | [日常用のログインを用意する](#個人の-aws-アカウントを使う) |
+| 管理者の作業が必要 | 3 管理者に設定を依頼する | 依頼文をコピーして、管理者にログイン方法と Bedrock の利用許可を依頼する |
 
-## 1. Choose a credential source / 認証元を選ぶ
+![AWS 接続の画面](images/aws-home.png)
 
-| Environment | Setup |
-| --- | --- |
-| EC2 | Attach an appropriately scoped instance profile. Leave the Sumiito profile blank. The SDK obtains and renews temporary credentials through instance metadata. |
-| Existing ECS task | Assign a task role with Bedrock access. The SDK reads the container credential provider. The task execution role is a different role. |
-| Other VM | Use a trusted AWS profile backed by an existing identity provider. A `credential_process` returning an expiration allows the SDK to refresh credentials automatically. IAM Roles Anywhere is one option if your organization already uses X.509 certificates. |
-| Developer login | Use a configured IAM Identity Center profile. Run `aws sso login --profile my-profile --use-device-code` where supported and complete the device login. A new login may be needed when the session expires. |
+「おまかせ」は接続名に `bedrock`、リージョンに東京（`ap-northeast-1`）を提案します。どちらも変更できます。認証元はログインに使う人やサービス、接続先は実際に Bedrock を呼び出すアカウント・権限とリージョンです。パスワード、アクセスキー、一時トークン、MFA コードは隅糸に入力しません。
 
-- **EC2 上の VM** では、Bedrock の利用権限を持つ IAM ロールをインスタンスプロファイルで割り当てます。Sumiito の AWS プロファイル欄は空にします。SDK がインスタンスメタデータから一時認証情報を取得し、更新します。既存の環境変数や共有ファイルの古いキーがロールより優先される場合があります。
-- **既に ECS タスク内で動かす場合** はタスクロールを使います。VM から過去に ECS へデプロイしたことがあるだけでは、そのタスクロールを VM から使うことはできません。
-- **AWS 外の VM** では、組織の認証ヘルパーや IAM Identity Center のプロファイルを選択します。証明書を運用している場合は IAM Roles Anywhere も利用できます。認証ヘルパーが有効期限を返す構成なら、同じプロセス内で SDK が必要に応じて更新します。期限付きの環境変数だけでは自動更新されません。
-- VM の利用者や同じ OS ユーザーが起動したプログラムもロールを使用できる場合があります。共有 VM に強い権限を付与しないでください。Sumiito が IAM 設定を自動で変更することはありません。
+## 既存の権限を使う
 
-The following optional entry belongs in the VM user's `~/.aws/config`. Replace the command with a trusted local helper that implements the [AWS credential process protocol](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html). For automatic refresh the helper must return an `Expiration`. Never put keys or tokens in the command. Only use helpers and configuration files you trust.
+- **プロファイルがある場合**は「現在の権限を直接使用」を選び、たとえば `existing-dev` と名前だけを入力します。AWS の設定ファイルは Windows なら `%USERPROFILE%\.aws\config`、Linux と macOS なら `~/.aws/config` です。CLI や組織のツールで事前のログインが必要な場合は、その認証元で行います。
+- **EC2 の場合**は実行用の IAM ロールを [EC2 インスタンスに関連付け](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/attach-iam-role.html)、「現在の権限を直接使用」でプロファイル名を空欄にします。既存のロールを置き換える前に管理者に確認してください。空欄では [AWS SDK の認証順序](https://docs.aws.amazon.com/boto3/latest/guide/credentials.html) に従うので、環境変数や既定プロファイルがあれば先に選ばれる場合があります。確認画面で ARN を照合します。
+- **既存の権限から専用ロールへ切り替える場合**は「指定した IAM ロールへ切替」を選び、認証元のプロファイル、切替先の 12 桁の ID とロール名、またはロール ARN を入力します。パスと大文字・小文字を含めて入力します。権限が必要な場所は[ロール切替の例](#ロールを切り替える場合)を参照してください。
 
-```ini
-[profile sumiito-vm]
-region = ap-northeast-1
-credential_process = /opt/company/bin/aws-credentials --role bedrock
+手入力するアカウント名はローカルの別名です。新しい別名を付けるときは 12 桁の ID も入力します。同名の場合は ID で区別します。名前が分からなければ別名は空欄のままで構いません。直接使用では ID も省略できます。AWS Organizations の一覧参照は不要です。
+
+## 内蔵 SSO でログイン
+
+管理者から **AWS アクセスポータルの開始 URL** と **IAM Identity Center のリージョン** を確認します。AWS CLI は不要です。
+
+1. 「SSO の割当ロールを使用」を選択し、開始 URL（例 `https://d-example.awsapps.com/start`）と SSO リージョンを入力します。Bedrock を使うリージョンとは別に指定できます。
+2. 「SSO ログイン」を押し、表示された URL を手元の PC のブラウザで開きます。自分で開始したコードと一致することを確認して AWS 側で承認します。VM にブラウザは不要です。
+3. AWS から取得したアカウント名と ID の組を選び、割当ロールを選びます。ログイン済みなら「アカウントを取得」から進めます。
+
+Tera Term 等の CLI で一覧を先に調べる場合は次の順で入力します。例の ID とロールは実際に表示されたものに置き換えます。対話式の `/aws setup` からも同じ操作ができます。
+
+```text
+/aws login
+/aws accounts
+/aws roles 012345678901
+/aws setup dev --sso --account-id 012345678901 --role Developer --region ap-northeast-1
 ```
 
-上記は組織の認証ヘルパーを利用する場合のひな型です。コマンドは同梱されません。環境に合わせて置き換えてください。EC2 のインスタンスロールを使う場合はこの設定も不要です。
+## 個人の AWS アカウントを使う
 
-## 2. Check without sending a conversation / 認証元を確認する
+1. ルートユーザーしかない場合は [AWS のルートユーザー保護手順](https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html) に沿って MFA を設定し、日常用の認証元を用意します。組織ですでに SSO を使っていれば上の方法を使えます。個人で IAM ユーザーを用意する場合は AWS コンソールの「IAM → ユーザー → ユーザーの作成」でコンソールへのアクセスを許可し、MFA を設定します。長期アクセスキーの発行は不要です。日常用の接続にルートユーザーは登録できません。
+2. ブラウザ認証に使う IAM ユーザー、グループまたはロールに `SignInLocalDevelopmentAccess` 相当の許可を用意します。これとは別に、実行用の権限には[モデル一覧・推論の許可](#bedrock-の権限を用意する)が必要です。
+3. この方式では [AWS CLI v2.32.0 以上](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) をインストールします。Sumiito を動かす端末の PowerShell かシェルで次のコマンドを実行します。
 
 ```sh
-./sumiito-cli-linux-x86_64 auth
-./sumiito-cli-linux-x86_64 auth --profile sumiito-vm
+aws --version
+aws login --profile sumiito
 ```
 
-Use the first command for the saved configuration, or the second for a one-off profile check. Both resolve credentials and can contact a metadata service or run the configured helper. Neither calls Bedrock inference or prints key material. Within a CLI session, `/auth` checks again. In the desktop app use **設定 → モデル → 認証元を確認**.
+ブラウザのない VM では 2 行目を `aws login --profile sumiito --remote` に変更します。手元のブラウザで認証し、AWS CLI の案内に沿って承認コードを **AWS CLI にだけ**戻します。日常用の認証主体を選んでください。
 
-認証元と自動更新への対応を表示します。キーの値は表示しません。認証元が存在することと、対象モデルの推論権限があることは別です。認証手段が未設定の VM では、管理者から認証元を提供してもらう必要があります。
+4. 隅糸の「おまかせセットアップ」で「現在の権限を直接使用」を選び、**認証元の AWS プロファイル**に `sumiito` を入力します。CLI であれば `/aws setup bedrock --profile sumiito --direct --region ap-northeast-1` でも進めます。
 
-## 3. Bedrock access / Bedrock の権限
+## モデルを選んで初めて送信する
 
-Allow catalog operations `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`. The optional `bedrock:GetFoundationModelAvailability` check makes some availability indicators more specific. Allow `bedrock:InvokeModel` only for the models and inference profiles you intend to use. Check the destination regions before enabling cross-region inference. No bulk inference or automated subscriptions are performed during discovery.
+1. 「認証元と接続先を確認」を押し、認証元・送信先の ARN、アカウント ID とリージョンを照合します。意図した権限であれば「確認してモデル一覧を取得」を押します。CLI は `yes` で進みます。
+2. 会話モデルを選び、配信先を確認します。コード調査には「ツール 対応」を選びます。クロスリージョン推論は初期状態でオフです。対象モデルに必要な場合だけ有効にします。
+3. 「保存してこのスレッドで使用」を押して設定を閉じます。CLI では候補の番号を空白区切りで指定してから `yes` と入力します。保存前に戻るか CLI で `/cancel` と入力すると、既存の接続先は変わりません。
+4. 動作を試す場合は「こんにちは、とだけ返してください」などの短文を送信します。**ここから推論料が発生する場合があります。** 接続確認・モデル一覧取得・再診断では推論は行いません。
 
-基盤モデルと推論プロファイルの一覧を取得後、利用するモデルを選びます。自動選定の候補は初期状態では空です。アクセス確認は時間・件数を制限しています。モデルの会話・ツール対応と文脈上限はモデル系列に基づく保守的な推定です。一覧取得だけでは推論の成功を保証しません。推論には AWS の利用料が発生する場合があります。
+![認証主体の確認例。数字と名前は架空です](images/aws-confirm.png)
 
-### Example IAM policy / IAM ポリシー例
+一覧に出ても推論の許可や提供元の条件がすべて揃ったとは限りません。接続情報の確認だけなら「AWS 接続 → 接続情報」または `/aws status` を使ってください。
 
-The example covers direct on-demand invocation of one foundation model in Tokyo. Replace `MODEL_ID` with the supported **foundation model ID** shown in the Bedrock catalog, and adjust the region if needed. Attach it to the principal running Sumiito. The two list operations and the optional availability check operate on the catalog. Only the specified model is granted inference access here.
+## Bedrock の権限を用意する
 
-東京リージョンで単一の基盤モデルを直接呼び出す場合の例です。`MODEL_ID` をオンデマンドで直接呼び出せるモデルの ID に置き換えます。推論プロファイル専用のモデルには下の補足も必要です。アプリは非ストリーミングの Converse を利用します。
+モデル一覧を取得できた場合は「権限案と依頼文を表示」、CLI ならモデル選択後に `p` で、選んだモデルの ARN と依頼文を取得できます。一覧取得が拒否されたときは、拒否された一覧操作の許可を先に依頼します。接続確認前の一般的な依頼文は `/aws admin` でも表示できます。
+
+### 管理者が確認する場所
+
+1. AWS コンソールで対象アカウントとリージョンを確認します。実行ロールなら「IAM → ロール → 対象ロール → 許可」、IAM ユーザーならユーザーまたは所属グループの許可、SSO なら IAM Identity Center の対象の許可セットを開きます。
+2. 既存の許可を調べ、不足する操作と対象に絞って追加します。以下は一覧取得と、東京の単一モデルに対する非ストリーミング推論の例です。`MODEL_ID` は実際の候補の ID に置き換えます。アプリの依頼文に実際の ARN がある場合はそちらを優先してください。
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ReadBedrockCatalog",
       "Effect": "Allow",
-      "Action": [
-        "bedrock:ListFoundationModels",
-        "bedrock:ListInferenceProfiles",
-        "bedrock:GetFoundationModelAvailability"
-      ],
+      "Action": ["bedrock:ListFoundationModels", "bedrock:ListInferenceProfiles"],
       "Resource": "*"
     },
     {
-      "Sid": "InvokeSelectedModel",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
       "Resource": "arn:aws:bedrock:ap-northeast-1::foundation-model/MODEL_ID"
@@ -87,30 +97,98 @@ The example covers direct on-demand invocation of one foundation model in Tokyo.
 }
 ```
 
-- **推論プロファイルを選ぶ場合** は、そのプロファイルの実際の ARN と振り分け先の基盤モデル ARN に対する推論権限を設定します。プロファイル経由だけに制限する場合は `bedrock:InferenceProfileArn` 条件を使えます。AWS プロファイル名は認証設定の名前で、推論プロファイル ID は使用するモデルの選択肢です。送信先を確認し、許可できる場合のみ隅糸の「クロスリージョン推論」をオンにします。[AWS の推論プロファイル用ポリシー例](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html)
-- **初回利用** にはプロバイダーによって AWS Marketplace の契約、利用目的の提出、アカウント単位の利用条件確認などが必要です。管理者が対象を確認してください。アプリ用ロールに一律の管理者権限は不要です。[モデルへのアクセス](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)と[推論の前提条件](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-prereq.html)を参照してください。
+3. [推論プロファイル経由](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html)の場合はプロファイルと配信先モデルにも許可が必要です。自動生成する例では、配信先だけに使うモデルに `bedrock:InferenceProfileArn` の条件を付けます。グローバル推論の配信先は将来変わる場合があります。送信可能な地域に制限がある場合は選択を見直してください。
+4. モデル提供元の手続きは「Amazon Bedrock → モデルカタログ」で確認します。[AWS のモデル利用条件](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)に従い、必要な場合のみ権限を持つ担当者が利用目的の提出や契約を行います。隅糸が契約や申請を代行することはありません。
+5. 許可の反映後、隅糸で「再診断」または CLI の `r` を選びます。確認が失効した場合は入力画面に戻って認証主体を確認し直します。登録後なら「編集・再診断」または `/aws edit dev` で同じ接続を再確認できます。保存するまで登録内容は変わりません。
 
-## 4. Try a conversation / 確認の順序
+`bedrock:GetFoundationModelAvailability` は提供条件を詳しく確認するための追加権限です。時間と件数に上限があり、すべての候補を確認できるとは限りません。「IAM で権限をシミュレーション」または CLI の `s` は、対象の IAM ユーザーや切替先のロール ARN を特定できて `iam:SimulatePrincipalPolicy` を使える場合のみ有効です。[IAM のシミュレーション](https://docs.aws.amazon.com/IAM/latest/APIReference/API_SimulatePrincipalPolicy.html)は実際の推論結果を保証しません。未確認の許可は参考例として区別します。明示的な拒否がある場合は許可を足す前に管理者が制限を確認してください。
 
-GUI は「モデル設定」でリージョンを入力します。プロファイルを使う場合は `sumiito-vm` のような登録名だけを入れます。「設定のみ保存」→「認証元を確認」→「設定を保存してモデル一覧を更新」→「自動選定の候補」で、使うモデルを選択します。前のリージョンやプロファイルで固定したモデルは再選択します。
+## ロールを切り替える場合
 
-In a terminal, use the following inside Sumiito. Add a profile name after the region on the first line if needed. Substitute the real model or inference profile ID from the listing. The last line sends a small **billable** request.
+次の架空の例では、認証元 `111122223333` の `Operator` から接続先 `000123456789` の `team/BedrockRole` に切り替えます。**Bedrock の許可は切替先のロール**に付けます。認証元の権限ポリシーには切替先を指定します。
 
-```text
-/aws ap-northeast-1
-/auth
-/models refresh
-/allow MODEL_ID
-/model auto
-「接続できました」とだけ返してください。
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sts:AssumeRole",
+    "Resource": "arn:aws:iam::000123456789:role/team/BedrockRole"
+  }]
+}
 ```
 
-| 症状 | 確認箇所 |
-| --- | --- |
-| 認証元がない、期限切れ | `/auth` で選ばれた認証元を確認します。SSO の場合は再ログイン、固定の一時キーの場合は再発行が必要です。 |
-| 一覧が空、または一覧の取得を拒否された | 対象リージョン、2 つの List 権限、Bedrock のエンドポイントへの接続を確認します。 |
-| 一覧にはあるが AccessDenied | 実際に使うロール、対象モデル ARN、プロファイルの振り分け先、組織の制限、モデルの利用条件を確認します。 |
-| 自動選定候補なし、ツール非対応 | 候補に「会話」「ツール」が対応のモデルを追加します。複数リージョンへの送信は初期状態でオフです。 |
-| Web 未検索 | そのまま会話とコード調査を利用できます。Brave Search を使う場合だけ起動元に `BRAVE_SEARCH_API_KEY` を設定します。 |
+切替先の「IAM → ロール → BedrockRole → 信頼関係」では、認証元の IAM ロールを信頼する設定を確認します。既存の信頼や MFA 条件を消さず、管理者が必要な関係だけを追加します。
 
-See [Boto3 credentials](https://docs.aws.amazon.com/boto3/latest/guide/credentials.html), the [container provider](https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html), the [IAM Roles Anywhere helper](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) and [Bedrock Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html).
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"AWS": "arn:aws:iam::111122223333:role/Operator"},
+    "Action": "sts:AssumeRole"
+  }]
+}
+```
+
+```text
+/aws setup dev --profile existing-admin --account-name "開発環境" --account-id 000123456789 --role team/BedrockRole --region ap-northeast-1
+/aws setup current --profile existing-dev --direct --region ap-northeast-1
+```
+
+いずれも確認とモデル選択が続きます。ロール切替は [AssumeRole](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html)、内蔵 SSO は割当済みの権限の取得を使います。STS に表示されるセッション ARN は IAM ロールの ARN と表記が異なります。隅糸は通常のセッション名の変更を区別し、アカウントやロールそのものが変わった場合に確認します。
+
+## 接続と履歴を使い分ける
+
+| やりたいこと | GUI の「AWS 接続」 | CLI |
+| --- | --- | --- |
+| 接続名・アカウント名・ID で探す | 検索欄 | `/aws list 開発` |
+| 今のスレッドに設定する | この接続を使う | `/aws use dev` |
+| 認証元、実際の権限、更新可否と期限を見る | 接続情報 | `/aws status` |
+| 登録済みの接続を見直す | 編集・再診断 | `/aws edit dev` |
+| このスレッドから外す | 接続を解除 | `/aws disconnect` |
+| 過去の会話に戻る | 小窓の左上のタイトル、または「… → 履歴一覧」 | `/threads` → `/open ID` → `/history` |
+| 操作を調べる | 時計のアイコン | `/logs last` または `/logs` |
+
+**「この接続を使う」は選択中のスレッドだけに反映されます。** 同じ名前の登録内容を編集すると、その名前を使う他のスレッドにも反映されます。異なる権限やリージョンを併用するときは別名で保存してください。モデル一覧と自動選定候補は接続ごとに保持します。固定モデルが接続先と合わない場合は小窓で一度「自動」を選んでから再選択します。CLI なら `/model auto` または `/model MODEL_ID` を使います。
+
+従来の `/aws ap-northeast-1 existing-dev` と `/auth` も使えます。前者はそのスレッドを従来方式に戻し、従来方式で共有するリージョンとプロファイルを設定します。専用の接続名を使うには `/aws use dev` で戻します。新しいスレッドの既定接続を指定する場合は、次の場所の **.env** に 1 行だけ追加します。
+
+```dotenv
+SUMIITO_AWS_CONNECTION=dev
+```
+
+| OS | ファイル |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Sumiito\.env` |
+| Linux | `~/.local/share/sumiito/.env` または `$XDG_DATA_HOME/sumiito/.env` |
+| macOS | `~/Library/Application Support/Sumiito/.env` |
+
+`SUMIITO_HOME` を指定した場合はその直下です。「AWS 接続」の下部にも実際の場所を表示します。プロジェクトや実行ファイルの隣の .env は探索しません。未登録名の場合は送信を止めます。既存のスレッドを開くと、保存済みの接続名とモデル設定を優先します。
+
+## VM での更新と再認証
+
+**ログインの期限と、ロールの一時認証情報の期限は別です。** [AWS のセッション管理](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html)や [IAM Identity Center の設定](https://docs.aws.amazon.com/singlesignon/latest/userguide/user-interactive-sessions.html)に従います。ログインが有効で再取得できる間は、ロールの連鎖で一時権限が 1 時間ごとに切れても更新できます。隅糸独自の 12 時間制限や、維持のための定期推論はありません。期限を取得できないときは「不明」と表示します。
+
+- SDK のプロファイルは認証元の標準キャッシュを使います。EC2 以外で組織の認証ヘルパーがある場合は [credential_process](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html) も使えます。下記は `~/.aws/config` の例です。実際の信頼できるコマンドに置き換えます。ヘルパーの応答に `Expiration` があるか確認してください。固定の一時キーしかない場合は、失効後に認証元で再発行が必要です。
+- 内蔵 SSO は同じ端末・OS ユーザー・データ領域で OS の安全な資格情報ストアを利用できる場合に限り、再起動後や別プロセスでログインを再利用します。Windows 資格情報マネージャー、macOS キーチェーン、Linux Secret Service に対応しています。保存できない場合はメモリ内だけに保持し、再ログインが必要な旨を表示します。特に GUI のない VM では利用可能なストアを確認してください。
+- 接続の解除はスレッドへの割当だけを外す操作です。AWS 側のログイン失効や権限の削除は行いません。入力を送る前に STS で認証主体を確認します。同名プロファイルでも送信先が変われば再確認または再設定を求めます。実行中に別の接続へは移りません。
+
+```ini
+[profile sumiito-vm]
+region = ap-northeast-1
+credential_process = /opt/company/bin/aws-credentials --role bedrock
+```
+
+## うまくいかないとき
+
+| 状況 | 確認すること |
+| --- | --- |
+| 未ログイン、プロファイルが見つからない | 隅糸を起動した OS ユーザーと設定名を確認します。配布 CLI の `auth --profile sumiito` で SDK の認証元だけを確認できます。 |
+| 期限切れ、追加 MFA | 内蔵 SSO は「編集・再診断 → SSO ログイン」または `/aws login dev`、AWS CLI の SSO プロファイルは `aws sso login --profile 名前`、個人ログインは `aws login --profile sumiito` を使います。MFA は認証元で完了します。 |
+| ロール切替が拒否された、切替保留中 | 12 桁 ID、ロールのパス、認証元の許可と切替先の信頼を確認します。修正後に「この接続を使う」または `/aws use dev` を実行します。元の管理者権限で自動送信しません。 |
+| モデル一覧に権限がない | 依頼文から不足した一覧権限を確認して管理者に依頼します。付与後は再診断します。 |
+| モデルが利用不可、提供元の手続きが必要 | リージョン対応、利用目的の提出や契約、推論方式、プロファイルと配信先の ARN を確認します。未確認の項目は許可済みとは限りません。 |
+| 未送信の入力が残っている | 認証と接続先を確認して「未送信の入力を戻す」から内容を読み直し、送信します。CLI は `/retry` で確認します。 |
+| 送信結果が不明、ツールを実行済み | 起動ログと実際のファイルや実行先を確認します。自動で再送・再実行はしません。 |
+| Web 未検索 | 会話やコード調査はそのまま利用できます。検索が必要な場合だけ `BRAVE_SEARCH_API_KEY` を設定します。 |
