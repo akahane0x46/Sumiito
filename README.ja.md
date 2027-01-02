@@ -16,7 +16,8 @@
 | --- | --- |
 | Windows x64 常駐GUI | [sumiito-gui-windows-amd64.exe](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-windows-amd64.exe) |
 | Windows x64 CLI | [sumiito-cli-windows-amd64.exe](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-windows-amd64.exe) |
-| macOS Apple Silicon 常駐GUI・CLI兼用 | [sumiito-gui-darwin-arm64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-darwin-arm64) |
+| macOS Apple Silicon 常駐GUI | [sumiito-gui-darwin-arm64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-darwin-arm64) |
+| macOS Apple Silicon CLI | [sumiito-cli-darwin-arm64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-darwin-arm64) |
 | macOS Intel 常駐GUI | [sumiito-gui-darwin-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-darwin-x86_64) |
 | macOS Intel CLI | [sumiito-cli-darwin-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-cli-darwin-x86_64) |
 | Linux x86-64 常駐GUI | [sumiito-gui-linux-x86_64](https://github.com/akahane0x46/Sumiito/releases/latest/download/sumiito-gui-linux-x86_64) |
