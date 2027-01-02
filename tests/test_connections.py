@@ -157,7 +157,9 @@ def turn(app, prompt="test", answer=None):
     app.dispatch("send", dict(text=prompt))
     run = app.run
     seen = []
-    until = time.monotonic() + 5
+    # Allow for SQLite commits on shared Windows CI disks. The event releases
+    # the test as soon as the worker finishes, without a fixed sleep.
+    until = time.monotonic() + 30
     while not run.finished.wait(0.015):
         assert time.monotonic() < until
         if run.approval and run.approval["id"] not in seen:
