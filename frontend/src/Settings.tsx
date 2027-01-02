@@ -78,7 +78,7 @@ function Amazon({ state, act }: DesktopProps) {
       <Switch label="クロスリージョン推論" active={settings.cross} disabled={disabled} onClick={() => act('settings', {cross: !settings.cross})}/></div>
     <div className="row wrap"><h3>自動選定の候補 ・ {settings.allowed.length} 件</h3><span className="spacer"/>
       <label className="filter"><Search size={15}/><input type="search" placeholder="モデルを検索" aria-label="モデルを検索" value={filter} onChange={e => setFilter(e.target.value)} /></label></div>
-    {!settings.models.length ? <p className="notice">モデル一覧を更新し、自動選定で使用するモデルを選んでください。固定モデルは会話画面で指定できます。</p> :
+    {!settings.models.length ? <p className="notice">「AWS 接続」の簡単設定なら一覧の取得を省略できます。複数モデルを使う場合は一覧から候補を選んでください。</p> :
       <><small>一覧の取得だけでは推論は行いません。会話やツールへの対応と文脈長はモデル系列からの推定です。</small>
         <div className="model-list">{filtered.map(model => {
           const allowed = settings.allowed.includes(model.id)

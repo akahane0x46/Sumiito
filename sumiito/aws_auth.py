@@ -295,6 +295,17 @@ def source_options():
         return []
 
 
+def default_region(profile=""):
+    """Read local SDK settings only. No credential resolution or network calls here."""
+    try:
+        region = boto3.Session(profile_name=profile or None).region_name
+        if region:
+            return checked_region(region)
+    except (*ERRORS, ValueError):
+        pass
+    return "ap-northeast-1"
+
+
 def summary(status):
     parts = [
         f"認証元 {status['source']}",

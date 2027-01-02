@@ -15,7 +15,7 @@ HELP = """
 /threads   /new [フォルダ]   /open ID   /delete ID   /history   /logs [last|起動ID]
 /project フォルダ|-   /folders   /add フォルダ   /remove 番号   /report 保存先|-
 /agents   /agent ID   /run ID [入力]   /stop   /revoke
-/aws setup　/aws help　/aws list　/aws status　/aws use 接続名　/aws login　/retry
+/aws setup　/aws advanced　/aws help　/aws list　/aws status　/aws use 接続名　/aws login　/retry
 /aws リージョン [プロファイル]   /auth   /models [refresh]   /allow ID ...   /model ID|auto
 /cross on|off   /web on|off|test   /tools   /tool 名前 on|off   /logdir フォルダ|-
 /mcp   /mcp set ID ["プログラム","引数"]   /mcp on|off|discover|delete ID
@@ -83,7 +83,7 @@ def banner(state):
     if state["busy"]:
         print("ほかの画面で実行中です。閲覧または /stop が可能です。")
     if not state["settings"]["models"]:
-        print("AWS 接続を始めるには /aws setup　設定済みなら /models refresh → /allow モデルID")
+        print("初回は /aws setup → 接続先を確認して yes。ロール切替は /aws setup --role ロールARN。SSO は /aws advanced")
     if t["web"] and not state["searchReady"]:
         print("Web 未検索。Brave Search は BRAVE_SEARCH_API_KEY を設定してから /web test で確認。")
     print(f"実行記録 {state['logDir']}")

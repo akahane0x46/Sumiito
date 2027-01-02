@@ -16,6 +16,7 @@ from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 
 _AWS_ERRORS = (BotoCoreError, ClientError)
 _REGION = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+-\d+")
+STARTER_MODEL = "amazon.nova-lite-v1:0"
 
 
 def _explain(error: Exception) -> str:
@@ -39,7 +40,13 @@ def _explain(error: Exception) -> str:
     elif re.search("Credential|AuthFailure|SecurityToken|UnrecognizedClient|Signature|SSOToken", code):
         message = "AWS の認証情報を確認してください。"
     elif re.search("AccessDenied|Unauthorized|NotAuthorized", code):
-        message = "AWS の権限が不足しています。IAM とモデルへのアクセスを確認してください。"
+        operation = getattr(error, "operation_name", "")
+        if operation in {"ListFoundationModels", "ListInferenceProfiles"}:
+            message = f"モデル一覧の権限（bedrock:{operation}）がありません。AWS 接続の簡単設定または /aws setup で一覧を使わずに設定できます。"
+        elif operation == "Converse":
+            message = "Bedrock の推論が拒否されました。使用中の権限の bedrock:InvokeModel、対象モデルと提供元の利用条件を確認してください。"
+        else:
+            message = "AWS の権限が不足しています。IAM とモデルへのアクセスを確認してください。"
     elif re.search("Throttl|Quota|LimitExceeded|TooManyRequests", code):
         message = "Bedrock の利用上限に達しました。"
     elif re.search("Validation|InvalidParameter|ResourceNotFound", code):
@@ -168,6 +175,26 @@ def _entry(settings: dict, info: dict, profile: bool) -> dict:
     }
 
 
+def regional_model(spec, model_id):
+    """Build a single, explicitly confirmed regional candidate without catalog permissions."""
+    # Profile IDs, arbitrary ARNs and wildcard resources require the discovery flow.
+    if (
+        not isinstance(model_id, str)
+        or not re.fullmatch(
+            r"(?:amazon|anthropic|cohere|meta|mistral)\.[a-z0-9][a-z0-9.-]{0,120}(?::[0-9]+)?", model_id
+        )
+        or not _capabilities(model_id)[0]
+    ):
+        raise ValueError(
+            "対応する基盤モデル ID を指定してください。推論プロファイルは詳細設定で選択します。"
+        )
+    entry = _entry(spec, dict(modelId=model_id), False)
+    if model_id == STARTER_MODEL:
+        entry["name"] = "Amazon Nova Lite"
+    entry.update(manual=True, status="一覧取得なし・リージョン対応と推論権限は未確認")
+    return entry
+
+
 def _availability(client, entry: dict) -> None:
     state = client.get_foundation_model_availability(modelId=entry["id"])
     checks = (
@@ -235,6 +262,10 @@ def discover(settings: dict) -> list[dict]:
         if not entries:
             raise RuntimeError(" / ".join(warnings))
         entries[0]["status"] += " / " + " / ".join(warnings)
+    # A partial catalog response must not remove an explicitly selected direct model.
+    for entry in settings.get("models", []):
+        if entry.get("manual") and not any(m["id"] == entry["id"] for m in entries):
+            entries.append(regional_model(settings, entry["id"]))
     return entries
 
 

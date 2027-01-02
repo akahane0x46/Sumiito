@@ -137,6 +137,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(aws, "_signer", c.signer)
     monkeypatch.setattr(aws_login, "_vault", lambda: None)
     monkeypatch.setattr(aws, "source_options", lambda: [])
+    monkeypatch.setattr(aws, "default_region", lambda profile="": REGION)
     monkeypatch.setattr(bedrock, "_session", lambda *_: pytest.fail("SDK fallback"))
     app = App("GUI", Store(tmp_path / "private"))
     app.start()
@@ -326,7 +327,7 @@ def test_assisted_setup_rediagnose_and_minimal_request(world):
 def test_cli_unconfigured_wizard_and_named_connection(world, monkeypatch, capsys):
     app, c = world
     term = Terminal(app)
-    it = iter(["2", "1", "", "", "", "", "yes", "1", "yes"])
+    it = iter(["yes"])
     monkeypatch.setattr(term, "read", lambda _: next(it))
     term.command("/aws setup")
     assert app.state()["thread"]["connection"] == "bedrock"
@@ -338,6 +339,82 @@ def test_cli_unconfigured_wizard_and_named_connection(world, monkeypatch, capsys
     term.command("/aws status")
     assert "開発 環境" in capsys.readouterr().out
     assert not c.sent
+
+
+def test_quick_default_no_listing_shared_by_cli_and_gui(world, monkeypatch):
+    app, cloud = world
+    app.dispatch("aws_disconnect")
+    monkeypatch.setattr(bedrock, "discover", lambda _: pytest.fail("unexpected List call"))
+    p = app.dispatch("aws_quick", {"mode": "direct"})
+    assert p["spec"]["profile"] == "" and p["spec"]["region"] == REGION
+    assert p["allowed"] == [MODEL] and p["can_default"] and not cloud.sent
+    assert not app.state()["connections"]
+    args = dict(token=p["token"], allowed=p["allowed"], make_default=True)
+    with pytest.raises(ValueError, match="確認"):
+        app.dispatch("aws_save", args)
+    app.dispatch("aws_save", args | dict(confirmed=True))
+    cli = App("CLI", app.store)
+    cli.start()
+    assert cli.state()["thread"]["connection"] == p["spec"]["name"]
+    assert cli.state()["settings"]["allowed"] == [MODEL]
+    assert not cloud.sent
+    assert turn(cli)[0].status == "success"
+    assert len(cloud.sent) == 1 and cloud.sent[0][1]["modelId"] == MODEL
+    cli.close()
+
+
+def test_quick_role_confirmation_and_denied_catalog(world, monkeypatch):
+    app, cloud = world
+    term = Terminal(app)
+    role = "arn:aws:iam::000123456789:role/team/BedrockRole"
+    cloud.block_catalog = True
+    it = iter(["no", "yes"])
+    monkeypatch.setattr(term, "read", lambda _: next(it))
+    term.command("/aws setup --role " + role)
+    assert not app.state()["connections"]
+    term.command("/aws setup --role " + role)
+    assert app.state()["settings"]["spec"]["role_arn"] == role
+    assert not cloud.sent
+    assert turn(app)[0].status == "success"
+    assert cloud.sent[0][0]["Account"] == DEV
+    cloud.deny = True
+    with pytest.raises(ValueError, match="アクセス拒否"):
+        app.dispatch("aws_quick", dict(mode="assume", role=role))
+    assert len(app.state()["connections"]) == 1
+
+
+def test_regional_fallback_after_list_denial_and_invalid_inputs(world):
+    app, c = world
+    c.block_catalog = True
+    p = app.dispatch("aws_preview", DIRECT)
+    consent = dict(token=p["token"], confirmed=True)
+    assert not app.dispatch("aws_diagnose", consent)["models"]
+    for invalid in [
+        "global." + MODEL,
+        "apac." + MODEL,
+        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/x",
+        "amazon.nova-lite-*",
+    ]:
+        with pytest.raises(ValueError):
+            app.dispatch("aws_regional", consent | dict(model=invalid))
+    with pytest.raises(ValueError):
+        app.dispatch("aws_quick", dict(mode="assume", role=""))
+    app.dispatch("aws_regional", consent | dict(model=MODEL))
+    app.dispatch("aws_save", consent | dict(allowed=[MODEL]))
+    assert not c.sent and app.state()["settings"]["models"][0]["manual"]
+
+
+def test_quick_respects_env_and_does_not_replace_previous_settings(world, monkeypatch):
+    app, c = world
+    enroll(app)
+    (app.store.path.parent / ".env").write_text("SUMIITO_AWS_CONNECTION=dev")
+    monkeypatch.setattr(aws, "default_region", lambda profile: "us-west-2")
+    p = app.dispatch("aws_quick", dict(mode="direct", profile="other"))
+    assert p["spec"]["region"] == "us-west-2" and not p["can_default"]
+    app.dispatch("aws_save", dict(token=p["token"], confirmed=True, allowed=p["allowed"]))
+    assert app.state()["thread"]["connection"] == "bedrock"
+    app.start()
+    assert app.state()["thread"]["connection"] == "dev" and not c.sent
 
 
 class Portal:

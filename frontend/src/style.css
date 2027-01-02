@@ -288,6 +288,14 @@ dialog::backdrop { background:#142b253d }
 .menu-list .history-label small { display:block; margin:1px 0 0; font-size:11px; white-space:normal }
 .previous b,.previous svg { flex:none }
 .previous span { min-width:0; flex:1; text-align:left }
+.quick-aws > summary { color:var(--ink); font-weight:650; font-size:14px }
+.quick-aws > .stack { margin-top:10px }
+.quick-summary { display:grid; gap:4px; padding:9px 11px; border-left:2px solid var(--teal); background:#f1f6f2; overflow-wrap:anywhere }
+.quick-summary small { white-space:pre-wrap }
+.stack.quick-confirm { gap:7px }
+.quick-confirm .quick-summary small { line-height:1.35 }
+.quick-confirm .primary { flex:1 }
+.aws .quick-default { display:flex; flex-direction:row; align-items:center; gap:7px }
 .settings-tabs { overflow-x:auto }
 .settings-tabs button { flex-shrink:0 }
 @media (max-width:560px) {

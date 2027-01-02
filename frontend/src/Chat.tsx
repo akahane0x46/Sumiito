@@ -188,6 +188,7 @@ export function Chat({ state, act }: DesktopProps) {
   const change = (args: Partial<Thread>) => act('update',args)
   async function send() {
     if (!draft.trim() || locked) return
+    if (setup) { setPanel('models'); return }
     setSending(true)
     if (await act('send', { text: draft }) !== undefined) setDraft(current => current === draft ? '' : current)
     setSending(false)
@@ -236,7 +237,7 @@ export function Chat({ state, act }: DesktopProps) {
       </div>
       <footer className="corner-foot">
         <Choice label="エージェント" value={thread.agent} options={state.agents} onChange={agent=>change({agent})} disabled={locked}/>
-        {setup ? <button className="setup" onClick={()=>setPanel('models')}>モデル設定</button> :
+        {setup ? <button className="setup" onClick={()=>setPanel('models')}>AWS 接続</button> :
           <Choice label="モデル" value={thread.model} options={[{id:'auto',name:'自動'},...models]} disabled={locked} onChange={model=>change({model})}/>}
         <span className="spacer"/>
         <button className="location" aria-label="作業フォルダ" title={state.host+' ・ '+(thread.project || 'フォルダを指定')} disabled={locked} onClick={()=>setPanel('project')}>

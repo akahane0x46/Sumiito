@@ -49,6 +49,7 @@ with TemporaryDirectory() as temp:
     app.aws.auth.resolve = verify
     bedrock.discover = catalog
     patch("sumiito.aws_auth.source_options", return_value=["demo"]).start()
+    patch("sumiito.aws_auth.default_region", return_value="ap-northeast-1").start()
     app.dispatch("settings", {"log_dir": temp})
     app.start()
     app.dispatch(

@@ -282,10 +282,12 @@ class Store:
     def enter(self, ui, launched, tid=None, project=None, definition=None):
         with self.connect() as db:
             if tid is None:
-                from .aws_auth import default_name
+                from .aws_auth import DEFAULT, default_name
 
                 tid = uid()
                 default = default_name(self.path.parent)
+                if default == DEFAULT:
+                    default = settings(db).get("default_connection", DEFAULT)
                 db.execute(
                     """INSERT INTO threads(id,title,project,agent,model,web,tools,updated,connection)
                               VALUES(?,?,?,?,?,?,?,?,?)""",

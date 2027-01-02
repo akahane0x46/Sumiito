@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sumiito"
-version = "0.3.0"
+version = "0.3.1"
 description = "A local desktop and terminal workspace for Amazon Bedrock conversations and agent workflows"
 readme = "README.md"
 requires-python = ">=3.11"

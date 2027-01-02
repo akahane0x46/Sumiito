@@ -8,7 +8,10 @@ import time
 from .aws_auth import DEFAULT, OFF, portal
 from .connections import ADMIN
 
-HELP = """/aws setup　既存の認証・おまかせ・管理者への依頼
+HELP = """/aws setup　この端末の AWS 設定で開始（一覧取得なし。表示を確認して yes）
+/aws setup --role arn:aws:iam::012345678901:role/team/BedrockRole
+/aws setup --profile dev --region ap-northeast-1 --model amazon.nova-lite-v1:0
+/aws advanced　SSO・モデル一覧・複数モデル等の詳細設定
 /aws setup dev --profile existing-admin --account-name "開発環境" --account-id 012345678901 --role team/BedrockRole --region ap-northeast-1
 /aws setup current --direct --region ap-northeast-1
 /aws setup team --sso --account-id 012345678901 --role Developer --region ap-northeast-1
@@ -154,11 +157,50 @@ def dispatch(term, line, state):
             print("接続", {DEFAULT: "従来の設定", OFF: "解除済み"}.get(name, name))
         print(call("aws_" + cmd, {"name": arg}))
         return
-    if cmd not in {"setup", "edit"}:
+    if cmd == "setup" and (not arg or arg.startswith("--")):
+        parts = shlex.split(arg)
+        flags = {"--role", "--region", "--profile", "--model", "--account-id", "--name"}
+        args = {}
+        while parts:
+            key = parts.pop(0)
+            if key not in flags or not parts or not parts[0].strip() or parts[0].startswith("--"):
+                raise ValueError(HELP)
+            flags.remove(key)
+            args[key[2:].replace("-", "_")] = parts.pop(0)
+        if "account_id" in args and "role" not in args:
+            raise ValueError("ロールも指定してください。")
+        args["mode"] = "assume" if "role" in args else "direct"
+        preview = call("aws_quick", args)
+        try:
+            print(preview["status"])
+            print("接続名", preview["spec"]["name"], "モデル", preview["model"]["id"])
+            print(
+                "一覧取得は不要です。モデルの推論権限は未確認です。最初の送信から課金される場合があります。"
+            )
+            print(
+                "新しいスレッドでも使います。"
+                if preview["can_default"]
+                else "新規スレッドは .env の設定を使います。"
+            )
+            label = "現在の権限を直接使用" if args["mode"] == "direct" else "指定ロールを使用"
+            if ask(label + "して保存しますか [yes/拒否]") == "yes":
+                name = call(
+                    "aws_save",
+                    dict(
+                        token=preview["token"],
+                        confirmed=True,
+                        allowed=preview["allowed"],
+                        make_default=preview["can_default"],
+                    ),
+                )
+                print("設定を保存しました。", name, "　メッセージを入力できます。")
+        finally:
+            call("aws_cancel", dict(token=preview["token"]))
+        return
+    if cmd not in {"setup", "edit", "advanced"}:
         call("legacy", dict(region=cmd, profile=arg))
         print("AWS 設定を保存しました。/models refresh で一覧を取得できます。")
         return
-    wizard = False
     if cmd == "setup" and arg:
         spec = parse(arg)
         if spec["mode"] == "sso":
@@ -170,15 +212,6 @@ def dispatch(term, line, state):
         print(
             "途中で /cancel を入力すると設定を破棄します。ルートユーザーしかない場合は AWS 側で日常用の認証元を用意してください。"
         )
-        if not old:
-            option = choose(
-                "設定方法",
-                ["既存の AWS 設定を使う（推奨）", "おまかせセットアップ", "管理者に設定を依頼する"],
-            )
-            if option == 2:
-                print(ADMIN)
-                return
-            wizard = option == 1
         sources = call("aws_sources")
         print(
             "登録済み AWS プロファイル",
@@ -199,7 +232,7 @@ def dispatch(term, line, state):
             ],
         )
         spec = dict(
-            name=old.get("name") or ask("接続名", "bedrock" if wizard else "dev"),
+            name=old.get("name") or ask("接続名", "dev"),
             region=ask("Bedrock リージョン", old.get("region", "ap-northeast-1")),
             mode=["direct", "assume", "sso"][option],
             edit=bool(old),
@@ -250,6 +283,13 @@ def dispatch(term, line, state):
                     ", ".join(m["regions"]) or "未確認",
                 )
             if not models:
+                print("一覧が取得できません。基盤モデルの ID だけでも設定できます。")
+                if ask("一覧を使わずに設定しますか [yes/拒否]") == "yes":
+                    model = ask("基盤モデル ID", call("aws_sources")["starter"])
+                    call("aws_regional", permit | dict(model=model))
+                    if ask("推論権限は未確認です。保存して使用しますか [yes/拒否]") == "yes":
+                        print("接続を保存しました。", call("aws_save", permit | dict(allowed=[model])))
+                    return
                 print(result["request"])
                 if ask("権限付与後に再診断しますか [yes/拒否]") == "yes":
                     continue

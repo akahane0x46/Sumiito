@@ -3,8 +3,8 @@ import { Check, Clipboard, KeyRound, RefreshCw, Search } from 'lucide-react'
 import { toggle, type AwsSpec, type DesktopProps, type Model } from './bridge'
 import { Switch } from './ui'
 
-type Sources = {profiles:string[];request:string;path:string}
-type Preview = {token:string;status:string;spec:AwsSpec;allowed:string[];cross:boolean;edit:boolean}
+type Sources = {profiles:string[];region:string;starter:string;path:string;env_default:string}
+type Preview = {token:string;status:string;source:string;principal:string;spec:AwsSpec;allowed:string[];cross:boolean;edit:boolean;model?:Model;can_default?:boolean}
 type Diagnosis = {models:Model[];warnings:string[];request:string}
 type Device = {ticket:string;url:string;code:string;interval:number;seconds:number}
 type Account = {account_id:string;account_name:string}
@@ -22,8 +22,12 @@ function Request({text}:{text:string}) {
 
 export function Aws({state,act}:DesktopProps) {
   const [sources,setSources]=useState<Sources>()
-  const [mode,setMode]=useState<'home'|'existing'|'wizard'|'admin'>('home')
+  const [mode,setMode]=useState<'home'|'existing'|'quick'>('home')
   const [draft,setDraft]=useState<AwsSpec>(blank)
+  const [useRole,setUseRole]=useState(false)
+  const [quick,setQuick]=useState({role:'',profile:'',region:'',model:''})
+  const [makeDefault,setMakeDefault]=useState(true)
+  const [manual,setManual]=useState('')
   const [edit,setEdit]=useState(false)
   const [search,setSearch]=useState('')
   const [busy,setBusy]=useState(false)
@@ -65,9 +69,9 @@ export function Aws({state,act}:DesktopProps) {
   useEffect(()=>()=>{if(preview)void act('aws_cancel',{token:preview.token})},[preview,act])
   const run=async<T,>(fn:()=>Promise<T>)=>{setBusy(true);try{return await fn()}finally{setBusy(false)}}
   function begin(next:typeof mode,spec?:AwsSpec){
-    setMode(next);setDraft(spec?{...blank,...spec}:{...blank,name:next==='wizard'?'bedrock':'dev'})
+    setMode(next);setDraft(spec?{...blank,...spec}:{...blank,name:'dev'})
     setEdit(!!spec);setPreview(undefined);setDiagnosis(undefined);setRequest('');setNote('')
-    setAccounts([]);setRoles([]);setSearch('');setDevice(undefined);setFilter('')
+    setAccounts([]);setRoles([]);setSearch('');setDevice(undefined);setFilter('');setManual('')
   }
   const ref={start_url:draft.start_url,sso_region:draft.sso_region}
   async function listAccounts(){
@@ -80,18 +84,22 @@ export function Aws({state,act}:DesktopProps) {
     const p=await act<Preview>('aws_preview',{...draft,edit})
     if(p){setPreview(p);setCross(p.cross);setAllowed(p.allowed);setDiagnosis(undefined);setNote('')}
   })
+  const quickCheck=()=>run(async()=>{
+    const p=await act<Preview>('aws_quick',{...quick,role:useRole?quick.role.trim():'',mode:useRole?'assume':'direct'})
+    if(p){setMode('quick');setPreview(p);setAllowed(p.allowed);setCross(false);setNote('');setMakeDefault(!!p.can_default)}
+  })
   const permission={token:preview?.token,confirmed:true}
   const diagnose=()=>run(async()=>{
     const res=await act<Diagnosis>('aws_diagnose',permission)
     if(res){
-      setDiagnosis(res);setRequest(res.warnings.length||!res.models.length?res.request:'')
+      setDiagnosis(res);setRequest('')
       setAllowed(old=>old.filter(id=>res.models.some(m=>m.id===id&&m.chat&&m.available!==false)))
     }
   })
-  const selection={...permission,allowed,cross}
+  const selection={...permission,allowed,cross,make_default:mode==='quick'&&makeDefault}
   const save=()=>run(async()=>{
     const name=await act<string>('aws_save',selection)
-    if(name){begin('home');setNote('「'+name+'」をこのスレッドに設定しました。最初の送信から推論料が発生する場合があります。')}
+    if(name){begin('home');setQuick({role:'',profile:'',region:'',model:''});setUseRole(false);setNote('「'+name+'」を保存しました。設定を閉じてメッセージを送れます。')}
   })
   const status=(action:string,name?:string)=>run(async()=>{
     const text=await act<string>(action,{name})
@@ -112,11 +120,31 @@ export function Aws({state,act}:DesktopProps) {
     {state.thread?.pending&&<p className="notice">「{state.thread.pending}」への切替を保留中です。送信を止めています。接続を選び直してください。</p>}
     {note&&<div className="pre notice">{note}</div>}
     {mode==='home'?<>
-      <div><h3>このスレッドの AWS 接続</h3>
-        <small>{selected?selected.name+' ・ '+selected.account_name+' ・ '+selected.account_id+' ・ '+selected.region:current==='__legacy__'?'従来の設定 ・ '+state.settings.region:current==='__offline__'?'解除済み':'接続未登録 ・ '+(current||'スレッドを選択')}</small>
-      </div>
-      <div className="row wrap"><button disabled={disabled||!state.thread} onClick={()=>status('aws_status')}>接続情報</button>
-        <button disabled={disabled||!state.thread} onClick={()=>status('aws_disconnect')}>接続を解除</button></div>
+      {selected&&<>
+        <div><h3>{selected.name} ・ {selected.region}</h3>
+          <small>{selected.account_id}　{selected.role||'現在の権限'}　{state.settings.allowed.join('、')||'モデル未選択'}</small>
+        </div>
+        <div className="row wrap"><button disabled={disabled} onClick={()=>status('aws_status')}>接続情報</button>
+          <button disabled={disabled} onClick={()=>status('aws_disconnect')}>接続を解除</button></div>
+      </>}
+      <details open={!selected} className="quick-aws"><summary>{selected?'別の接続を追加':'簡単設定'}</summary>
+        <div className="stack">
+          <p>この端末の AWS 設定を使います。<br/>設定済みならログインは不要です。</p>
+          <small>{quick.region||sources?.region} ・ {quick.model||'Amazon Nova Lite'}</small>
+          <div className="setting-line"><b>別のロールを使う</b>
+            <Switch label="別のロールを使う" active={useRole} disabled={disabled} onClick={()=>setUseRole(!useRole)}/></div>
+          {useRole&&<label>切替先のロール ARN<input value={quick.role} autoComplete="off" onChange={e=>setQuick({...quick,role:e.target.value})} placeholder="arn:aws:iam::012345678901:role/BedrockRole"/></label>}
+          <details><summary>プロファイル・リージョン・モデルを変更</summary>
+            <label>AWS プロファイル名<input value={quick.profile} autoComplete="off" onChange={e=>setQuick({...quick,profile:e.target.value})} placeholder="端末の標準認証" list="local-profiles"/></label>
+            <datalist id="local-profiles">{sources?.profiles.map(p=><option value={p} key={p}/>)}</datalist>
+            <label>Bedrock リージョン<input value={quick.region} onChange={e=>setQuick({...quick,region:e.target.value})} placeholder="AWS 設定から取得"/></label>
+            <label>基盤モデル ID<input value={quick.model} onChange={e=>setQuick({...quick,model:e.target.value.trim()})} placeholder={sources?.starter}/></label>
+            <small>同じリージョンの会話モデルを使用します。推論プロファイルは詳細設定で選べます。</small>
+          </details>
+          <button className="primary" disabled={disabled||!state.thread||(useRole&&!quick.role.trim())} onClick={quickCheck}>接続先を確認</button>
+        </div>
+      </details>
+      <button disabled={disabled||!state.thread} onClick={()=>begin('existing')}>詳細設定・SSO・モデル一覧</button>
       {!!state.connections.length&&<>{finder}{state.connections.filter(s=>matches(s.name+s.account_name+s.account_id)).map(s=>
         <section className="server stack" key={s.name}>
           <b>{s.name} ・ {s.account_name}（{s.origin}）</b><small>{s.account_id}　{s.role||'直接使用'}　{s.region}</small>
@@ -125,12 +153,18 @@ export function Aws({state,act}:DesktopProps) {
             <button disabled={disabled} onClick={()=>begin('existing',s)}>編集・再診断</button>
           </div>
         </section>)}</>}
-      <button disabled={disabled||!state.thread} className="primary" onClick={()=>begin('existing')}>既存の AWS 設定を使う（推奨）</button>
-      <button disabled={disabled||!state.thread} onClick={()=>begin('wizard')}>おまかせセットアップ</button>
-      <button onClick={()=>begin('admin')}>管理者に設定を依頼する</button>
-      <small>新しいスレッドの既定接続は次のファイルに SUMIITO_AWS_CONNECTION=dev のように指定します。</small>
-      <code>{sources?.path}</code>
-    </>:mode==='admin'?<>{home}<Request text={sources?.request||''}/></>:device?<>
+      {sources?.env_default&&sources.env_default!=='__legacy__'&&<small>新しいスレッドは {sources.env_default} を使います。<br/>{sources.path}</small>}
+    </>:mode==='quick'&&preview?<div className="stack quick-confirm"><h3>AWS 認証に成功しました</h3>
+      <div className="quick-summary"><b>{preview.spec.account_id} ・ {preview.spec.region}</b>
+        <small>{preview.spec.role?'認証元':'現在の権限を直接使用'}　{preview.source}</small>
+        {preview.spec.role&&<small>切替先　{preview.principal}</small>}
+        <code>{preview.model?.id}</code>
+      </div>
+      {preview.can_default&&<label className="quick-default"><input type="checkbox" checked={makeDefault} onChange={e=>setMakeDefault(e.target.checked)}/>新しいスレッドでも使う</label>}
+      <small>推論権限は未確認です。送信すると料金が発生する場合があります。</small>
+      <div className="row">{home}<button className="primary" disabled={disabled} onClick={save}>この設定で使う</button></div>
+      <details><summary>認証情報と更新状態</summary><div className="pre">{preview.status}</div></details>
+    </div>:device?<>
       <h3>手元のブラウザで認証</h3>
       <p>下の URL を開き、コードを照合してください。自分で開始した認証だけを承認してください。</p>
       <code className="selectable">{device.url}</code><strong className="selectable">{device.code}</strong>
@@ -156,7 +190,15 @@ export function Aws({state,act}:DesktopProps) {
           <div><b>{m.name}</b><code>{m.id}</code><small>{m.status} ・ ツール {m.tools?'対応':'未確認'}</small>
             <small>配信先 {m.regions.join(', ')||'未確認'}{m.cross?' ・ 複数リージョン':''}</small></div>
         </label>)}</div>
-        {!filtered.length&&<small>表示できるモデルがありません。リージョンと一覧の権限を確認してください。</small>}
+        {!filtered.length&&<small>表示できるモデルがありません。</small>}
+        {(!diagnosis.models.length||!!diagnosis.warnings.length)&&<div className="stack">
+          <label>一覧を使わず、基盤モデル ID で指定<input value={manual} placeholder={sources?.starter} onChange={e=>setManual(e.target.value.trim())}/></label>
+          <button disabled={disabled} onClick={()=>run(async()=>{
+            const model=manual||sources?.starter
+            const data=await act<Diagnosis>('aws_regional',{...permission,model})
+            if(data&&model){setDiagnosis(data);setAllowed([model]);setFilter('');setRequest('')}
+          })}>このモデルを選択</button>
+        </div>}
         {diagnosis.models.some(m=>allowed.includes(m.id)&&m.available===false)&&<small>利用できないモデルを含みます。権限案を確認し、対応後に再診断するか、対象のチェックを外してください。</small>}
         <button className="primary" disabled={disabled||!allowed.length||diagnosis.models.some(m=>allowed.includes(m.id)&&m.available===false)} onClick={save}>{preview.edit?'既存の接続を更新して使用':'保存してこのスレッドで使用'}</button>
         {preview.edit&&<small>この接続名を使う他のスレッドにも接続設定の変更が反映されます。</small>}
@@ -168,9 +210,8 @@ export function Aws({state,act}:DesktopProps) {
       </>}
       <button disabled={busy} onClick={()=>{setPreview(undefined);setDiagnosis(undefined)}}>入力に戻る</button>{home}
     </>:<>
-      <h3>1　{mode==='wizard'?'おまかせセットアップ':'AWS の認証元と権限'}</h3>
+      <h3>詳細設定</h3>
       <small>パスワードやキーは入力しません。ルートユーザーしかない場合は、AWS で日常用のユーザーまたはロールを先に準備してください。</small>
-      {mode==='wizard'&&<p>プロファイルがない場合は、組織の開始 URL があれば下の内蔵 SSO、個人の AWS アカウントならブラウザ認証の手順を使います。</p>}
       {!edit?field('name','接続名'):<b>{draft.name} の編集</b>}
       {field('region','Bedrock リージョン','ap-northeast-1')}
       <label>使用する権限<select value={draft.mode} onChange={e=>{setAccounts([]);setRoles([]);change({mode:e.target.value as AwsSpec['mode'],role:'',account_id:'',account_name:'',profile:''})}}>
@@ -194,7 +235,7 @@ export function Aws({state,act}:DesktopProps) {
       </>:<>
         <label>認証元の AWS プロファイル<input list="aws-profiles" value={draft.profile} placeholder="空欄で EC2 ロール等の標準認証" onChange={e=>change({profile:e.target.value})}/></label>
         <datalist id="aws-profiles">{sources?.profiles.map(p=><option value={p} key={p}/>)}</datalist>
-        <details open={mode==='wizard'&&!sources?.profiles.length}><summary>個人アカウントでブラウザ認証する</summary>
+        <details><summary>個人アカウントでブラウザ認証する</summary>
           <p>日常用のユーザーまたはロールに SignInLocalDevelopmentAccess 相当の権限が必要です。AWS CLI 2.32.0 以上を用意し、ターミナルで <code>aws login --profile sumiito</code> を実行します。VM は <code>--remote</code> を付けます。ブラウザで認証後、上の欄に sumiito を入力します。内蔵 SSO に AWS CLI は不要です。</p>
         </details>
         {field('account_name','アカウントの別名（任意）')}
@@ -202,7 +243,7 @@ export function Aws({state,act}:DesktopProps) {
         {draft.mode==='assume'&&field('role','ロール名または ARN','team/BedrockRole')}
       </>}
       <button className="primary" disabled={disabled||(draft.mode!=='direct'&&!draft.role)} onClick={inspect}>認証元と接続先を確認</button>
-      <button onClick={()=>begin('admin')}>管理者に設定を依頼する</button>{home}
+      {home}
     </>}
   </div>
 }

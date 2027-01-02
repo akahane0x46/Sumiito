@@ -258,6 +258,43 @@ class Connections:
             bind(db, thread, name, row["identity"])
         return aws.summary(verified.public())
 
+    def quick(self, args):
+        """Preview a direct regional invocation. STS is the only required API before sending."""
+        mode = args.get("mode")
+        if mode not in {"direct", "assume"}:
+            raise ValueError("現在の権限または切替先のロールを指定してください。")
+        profile = args.get("profile", "").strip()
+        region = args.get("region", "").strip() or aws.default_region(profile)
+        entry = bedrock.regional_model(
+            dict(region=region, profile=profile), args.get("model") or bedrock.STARTER_MODEL
+        )
+        with self.app.store.connect(False) as db:
+            existing = {row["name"] for row in names(db)}
+        name = args.get("name", "").strip() or "bedrock"
+        if not args.get("name", "").strip():
+            i = 1
+            while name in existing:
+                i += 1
+                name = f"bedrock-{i}"
+        result = self.preview(
+            dict(
+                name=name,
+                mode=mode,
+                profile=profile,
+                region=region,
+                role=args.get("role", ""),
+                account_id=args.get("account_id", ""),
+            )
+        )
+        stage = self.previews[result["token"]]
+        stage.update(models=[entry], diagnosed=True)
+        return result | dict(
+            model=entry, allowed=[entry["id"]], can_default=self.env_default() == aws.DEFAULT
+        )
+
+    def env_default(self):
+        return aws.default_name(self.app.store.path.parent)
+
     def preview(self, args):
         app = self.app
         with app.store.connect(False) as db:
@@ -297,6 +334,8 @@ class Connections:
         return dict(
             token=token,
             status=aws.summary(verified.public()),
+            source=verified.source["principal"],
+            principal=verified.target["principal"],
             spec=spec,
             edit=bool(previous),
             allowed=before.get("allowed", []),
@@ -319,6 +358,7 @@ class Connections:
             config = dict(
                 spec,
                 allowed=stage["before"].get("allowed", []),
+                models=stage["before"].get("models", []),
                 _warnings=warnings,
                 _signing=lambda: verified.session,
             )
@@ -330,6 +370,15 @@ class Connections:
                 models = []
             stage.update(models=models, warnings=warnings, diagnosed=True)
             return dict(models=models, warnings=warnings, request=policy(spec, verified, [], warnings))
+        if action == "aws_regional":
+            entry = bedrock.regional_model(spec, args.get("model") or bedrock.STARTER_MODEL)
+            matched = next((m for m in stage["models"] if m["id"] == entry["id"]), None)
+            if matched and matched["available"] is False:
+                raise ValueError(matched["status"])
+            if not matched:
+                stage["models"].append(entry)
+            stage["diagnosed"] = True
+            return dict(models=stage["models"], warnings=stage["warnings"], request="")
         if not stage.get("diagnosed"):
             raise ValueError("先にモデル一覧を確認してください。")
         selected = args.get("allowed", [])
@@ -365,6 +414,10 @@ class Connections:
                 (spec["name"], dump(spec), stage["identity"], dump(catalog), uid()),
             )
             bind(db, thread, spec["name"], stage["identity"])
+            if args.get("make_default") is True:
+                if self.env_default() != aws.DEFAULT:
+                    raise ValueError("新規スレッドの既定接続は .env で指定されています。")
+                configure(db, default_connection=spec["name"])
         return spec["name"]
 
     def handle(self, action, args):
@@ -373,7 +426,9 @@ class Connections:
             if action == "aws_sources":
                 return dict(
                     profiles=aws.source_options(),
-                    request=ADMIN,
+                    region=aws.default_region(),
+                    starter=bedrock.STARTER_MODEL,
+                    env_default=self.env_default(),
                     path=str(self.app.store.path.parent / ".env"),
                 )
             if action == "aws_login":
@@ -390,7 +445,9 @@ class Connections:
                 return login.list(args, args["account_id"])
             if action == "aws_preview":
                 return self.preview(args)
-            if action in {"aws_diagnose", "aws_policy", "aws_save"}:
+            if action == "aws_quick":
+                return self.quick(args)
+            if action in {"aws_diagnose", "aws_policy", "aws_save", "aws_regional"}:
                 return self.staged(action, args)
             if action == "aws_use":
                 return self.switch(args["name"])
